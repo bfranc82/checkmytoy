@@ -1,0 +1,4 @@
+# CheckMyToy LLC — Cloudflare Pages Redirects
+# Root checkmytoy.com -> https://www.checkmytoy.com 301 is configured via Cloudflare Bulk/Single Redirect Rule
+# (Keeping POST /api/stripe-webhook strictly on https://www.checkmytoy.com/api/stripe-webhook to prevent 301 POST drops)
+/index.html / 301
