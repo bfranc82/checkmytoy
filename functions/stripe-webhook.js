@@ -163,7 +163,7 @@ async function sendResendReceiptEmail(env, details) {
 
         <p style="font-size:11px;color:#64748B;margin-top:16px;line-height:1.45;">
           <em>Notice: Form CMT-BOS-50 is a proprietary CheckMyToy software template &mdash; not a government/DMV form and not legal advice. CheckMyToy LLC is not a law firm, not a Consumer Reporting Agency (Non-FCRA), and not a party to your private-party transaction.</em><br/><br/>
-          CheckMyToy LLC (NJ Entity #0451550823) &bull; Registered Office: 971 US Highway 202N, Ste N, Branchburg, NJ 08876 &bull; https://www.checkmytoy.com
+          CheckMyToy LLC (NJ Entity #0451550823) &bull; Registered Office: 971 US Highway 202N, Ste N, Branchburg, NJ 08876 &bull; Support Voicemail: (856) 367-8177 &bull; https://www.checkmytoy.com
         </p>
       </div>
     </div>
