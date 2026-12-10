@@ -1,7 +1,7 @@
 // ============================================================================
 // CHECKMYTOY LLC — CLOUDFLARE PAGES EDGE FUNCTION (/api/create-checkout-session)
 // Standalone $6.99 USD Form CMT-BOS-50 Stripe Checkout Creator (Edge V8 Native)
-// Version: v38 rev8 (December 9, 2026) — Stripe Underwriting & Visa CE 3.0 Ready
+// Version: v38 rev9 (December 10, 2026) — Card-Safe Statement Descriptor & JSON Error Fix
 // ============================================================================
 
 const ALLOWED_ORIGINS = new Set([
@@ -12,7 +12,6 @@ const ALLOWED_ORIGINS = new Set([
 const CANONICAL_CLICKWRAP_VERSION = "2026-12-09";
 const BOS_UNIT_AMOUNT_CENTS = 699;
 const BOS_CURRENCY = "usd";
-const STATEMENT_DESCRIPTOR = "CHECKMYTOY.COM";
 
 function isAllowedOrigin(origin) {
   if (!origin) return true;
@@ -93,7 +92,7 @@ export async function onRequestPost(context) {
   if (/[IOQ]/.test(rawVin)) {
     return new Response(
       JSON.stringify({
-        error: "VINs cannot contain letters I, O, or Q (use 1 or 0) before unlocking Form CMT-BOS-50.",
+        error: "VINs cannot contain letters I, O, or Q (use 1 or 0) before unlocking your Bill of Sale.",
       }),
       { status: 400, headers }
     );
@@ -147,6 +146,8 @@ export async function onRequestPost(context) {
   const cancelUrl = `${baseUrl}/?bos_checkout=canceled&vin=${encodeURIComponent(vin)}`;
 
   // Build Stripe Checkout Session form payload (server-locked $6.99 USD; ignores client amount_cents)
+  // Note: Card statement descriptor ("CHECKMYTOY.COM") is inherited automatically from Stripe Dashboard
+  // Business Settings -> Public details (Stripe rejects payment_intent_data[statement_descriptor] on card payments).
   const form = new URLSearchParams();
   form.set("mode", "payment");
   form.set("success_url", successUrl);
@@ -166,11 +167,11 @@ export async function onRequestPost(context) {
     form.set("line_items[0][price_data][unit_amount]", String(BOS_UNIT_AMOUNT_CENTS));
     form.set(
       "line_items[0][price_data][product_data][name]",
-      "Form CMT-BOS-50 — 50-State Powersports Bill of Sale PDF"
+      "50-State Powersports Bill of Sale PDF (Form CMT-BOS-50)"
     );
     form.set(
       "line_items[0][price_data][product_data][description]",
-      `Proprietary VIN-prefilled 1-page powersports Bill of Sale software PDF (VIN: ${vin}). Instant digital on-screen unlock with emailed receipt; no physical shipping. Not a government/DMV form and not legal advice.`
+      `VIN-prefilled 1-page powersports Bill of Sale PDF (VIN: ${vin}). Instant digital on-screen unlock with emailed receipt; no physical shipping. Not a government/DMV form and not legal advice.`
     );
     form.set("line_items[0][quantity]", "1");
   }
@@ -180,8 +181,7 @@ export async function onRequestPost(context) {
     form.set("automatic_tax[enabled]", "true");
   }
 
-  // Statement descriptor & Visa Compelling Evidence 3.0 (CE 3.0) metadata
-  form.set("payment_intent_data[statement_descriptor]", STATEMENT_DESCRIPTOR);
+  // PaymentIntent description & Visa Compelling Evidence 3.0 (CE 3.0) metadata
   form.set(
     "payment_intent_data[description]",
     `CheckMyToy Form CMT-BOS-50 Digital PDF — VIN ${vin}`
@@ -219,12 +219,20 @@ export async function onRequestPost(context) {
 
     const data = await stripeRes.json().catch(() => ({}));
     if (!stripeRes.ok || !data || !data.url) {
+      const stripeMsg =
+        data && data.error && data.error.message ? String(data.error.message) : "";
+      const stripeCode =
+        data && data.error && data.error.code ? String(data.error.code) : "";
+      // Return HTTP 400 (never 502) so Cloudflare's proxy preserves our JSON body instead of swapping in an HTML 502 page
       return new Response(
         JSON.stringify({
           error:
             "Unable to start $6.99 USD Stripe Checkout session. Please try again or contact support@checkmytoy.com.",
+          stripe_status: stripeRes.status,
+          stripe_code: stripeCode || undefined,
+          stripe_detail: stripeMsg || undefined,
         }),
-        { status: 502, headers }
+        { status: 400, headers }
       );
     }
 
@@ -235,13 +243,15 @@ export async function onRequestPost(context) {
       }),
       { status: 200, headers }
     );
-  } catch {
+  } catch (err) {
+    // Return HTTP 500 (never 502) so Cloudflare preserves JSON diagnostics
     return new Response(
       JSON.stringify({
         error:
           "Checkout is temporarily unavailable. Please try again shortly or message us via Support Chat / support@checkmytoy.com.",
+        detail: err && err.message ? String(err.message).slice(0, 160) : "network_error",
       }),
-      { status: 502, headers }
+      { status: 500, headers }
     );
   }
 }
