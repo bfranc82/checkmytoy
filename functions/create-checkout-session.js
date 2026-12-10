@@ -1,59 +1,78 @@
-/**
- * CheckMyToy LLC (www.checkmytoy.com) — Cloudflare Pages Edge Function
- * Route: POST /api/create-checkout-session
- * File Path: functions/api/create-checkout-session.js
- * Canonical Version: v38 ($6.99 Standalone Form CMT-BOS-50 Stripe Checkout)
- *
- * Required Encrypted Secrets in Cloudflare Pages:
- *   - STRIPE_SECRET_KEY (sk_test_... in Preview; sk_live_... in Production)
- * Optional Environment Variables:
- *   - SITE_URL (defaults to request origin or https://www.checkmytoy.com)
- */
+// ============================================================================
+// CHECKMYTOY LLC — CLOUDFLARE PAGES EDGE FUNCTION (/api/create-checkout-session)
+// Standalone $6.99 USD Form CMT-BOS-50 Stripe Checkout Creator (Edge V8 Native)
+// Version: v38 rev8 (December 9, 2026) — Stripe Underwriting & Visa CE 3.0 Ready
+// ============================================================================
 
 const ALLOWED_ORIGINS = new Set([
   "https://www.checkmytoy.com",
   "https://checkmytoy.com",
-  "http://localhost:8788",
-  "http://localhost:3000",
-  "http://127.0.0.1:8788"
 ]);
 
-// Server-enforced canonical price ($6.99 USD) — never trust client-submitted price
-const FORM_BOS_UNIT_AMOUNT_CENTS = 699;
+const CANONICAL_CLICKWRAP_VERSION = "2026-12-09";
+const BOS_UNIT_AMOUNT_CENTS = 699;
+const BOS_CURRENCY = "usd";
+const STATEMENT_DESCRIPTOR = "CHECKMYTOY.COM";
 
 function isAllowedOrigin(origin) {
-  if (!origin) return false;
-  return (
-    ALLOWED_ORIGINS.has(origin) ||
-    /^https:\/\/([a-z0-9-]+\.)?checkmytoy[a-z0-9-]*\.pages\.dev$/i.test(origin)
-  );
+  if (!origin) return true;
+  if (ALLOWED_ORIGINS.has(origin)) return true;
+  try {
+    const u = new URL(origin);
+    return (
+      u.hostname.endsWith(".pages.dev") ||
+      u.hostname === "localhost" ||
+      u.hostname === "127.0.0.1"
+    );
+  } catch {
+    return false;
+  }
 }
 
-function corsHeaders(request) {
-  const origin = request.headers.get("Origin") || "";
-  const allowOrigin = isAllowedOrigin(origin) ? origin : "https://www.checkmytoy.com";
+function corsHeaders(origin) {
+  const allow = origin && isAllowedOrigin(origin) ? origin : "https://www.checkmytoy.com";
   return {
-    "Access-Control-Allow-Origin": allowOrigin,
+    "Access-Control-Allow-Origin": allow,
     "Access-Control-Allow-Methods": "POST, OPTIONS",
     "Access-Control-Allow-Headers": "Content-Type",
     "Content-Type": "application/json; charset=utf-8",
     "Cache-Control": "no-store",
-    "Vary": "Origin"
   };
 }
 
+function resolveBaseUrl(env, origin) {
+  if (env && env.SITE_BASE_URL) {
+    return String(env.SITE_BASE_URL).replace(/\/+$/, "");
+  }
+  if (origin && isAllowedOrigin(origin)) {
+    return origin.replace(/\/+$/, "");
+  }
+  return "https://www.checkmytoy.com";
+}
+
 export async function onRequestOptions(context) {
-  return new Response(null, { status: 204, headers: corsHeaders(context.request) });
+  const origin = context.request.headers.get("Origin") || "";
+  return new Response(null, { status: 204, headers: corsHeaders(origin) });
 }
 
 export async function onRequestPost(context) {
   const { request, env } = context;
-  const headers = corsHeaders(request);
+  const origin = request.headers.get("Origin") || "";
+  const headers = corsHeaders(origin);
 
-  if (!env || !env.STRIPE_SECRET_KEY) {
+  if (origin && !isAllowedOrigin(origin)) {
+    return new Response(JSON.stringify({ error: "Origin not permitted." }), {
+      status: 403,
+      headers,
+    });
+  }
+
+  const stripeSecretKey = env && env.STRIPE_SECRET_KEY ? String(env.STRIPE_SECRET_KEY).trim() : "";
+  if (!stripeSecretKey) {
     return new Response(
       JSON.stringify({
-        error: "Stripe Checkout is not configured yet. Set STRIPE_SECRET_KEY in Cloudflare Pages Encrypted Secrets."
+        error:
+          "Checkout is temporarily unavailable. Please try again shortly or message us via Support Chat / support@checkmytoy.com.",
       }),
       { status: 503, headers }
     );
@@ -62,108 +81,166 @@ export async function onRequestPost(context) {
   let body;
   try {
     body = await request.json();
-  } catch (e) {
-    return new Response(JSON.stringify({ error: "Invalid JSON request payload." }), { status: 400, headers });
+  } catch {
+    return new Response(JSON.stringify({ error: "Invalid checkout request payload." }), {
+      status: 400,
+      headers,
+    });
   }
 
-  // Enforce affirmative 18+ clickwrap acceptance server-side (NJ Atalese / Visa CE 3.0)
-  if (body.clickwrapAccepted !== true) {
+  // Strict 17-character powersports VIN validation (49 CFR § 565: no I, O, or Q)
+  const rawVin = String((body && (body.vin || body.identifier)) || "").trim().toUpperCase();
+  if (/[IOQ]/.test(rawVin)) {
     return new Response(
-      JSON.stringify({ error: "Mandatory 18+ Terms, Refund Policy & Binding Arbitration clickwrap assent is required." }),
+      JSON.stringify({
+        error: "VINs cannot contain letters I, O, or Q (use 1 or 0) before unlocking Form CMT-BOS-50.",
+      }),
+      { status: 400, headers }
+    );
+  }
+  const vin = rawVin.replace(/[^A-HJ-NPR-Z0-9]/g, "");
+  if (vin.length !== 17) {
+    return new Response(
+      JSON.stringify({
+        error: "Please enter a valid 17-digit powersports VIN before starting checkout.",
+      }),
       { status: 400, headers }
     );
   }
 
-  const rawVin = String(body.vin || body.identifier || "")
-    .trim()
-    .toUpperCase()
-    .replace(/[^A-HJ-NPR-Z0-9]/g, "")
-    .slice(0, 17);
+  // Enforce affirmative unchecked 18+ clickwrap consent & current legal version hash
+  if (!body || body.clickwrapAccepted !== true) {
+    return new Response(
+      JSON.stringify({
+        error:
+          "Please confirm you are 18+ and accept the Terms of Service, Privacy Policy, Refund & Delivery Policy, and Binding Arbitration Agreement before checkout.",
+      }),
+      { status: 400, headers }
+    );
+  }
 
-  const safeVin = rawVin.length === 17 ? rawVin : "UNSPECIFIED";
-  const clickwrapVersion = String(body.clickwrapVersion || "2026-11-29").slice(0, 32);
-  const gpcHeader = request.headers.get("Sec-GPC") === "1" || body.gpcSignal === true;
-  const clientIp = (request.headers.get("CF-Connecting-IP") || request.headers.get("X-Forwarded-For") || "unknown")
-    .split(",")[0]
-    .trim()
-    .slice(0, 64);
-  const userAgent = String(request.headers.get("User-Agent") || "unknown").slice(0, 220);
+  const clickwrapVersion = String(body.clickwrapVersion || "").trim();
+  if (clickwrapVersion !== CANONICAL_CLICKWRAP_VERSION) {
+    return new Response(
+      JSON.stringify({
+        error:
+          "Please refresh the page to review and accept the latest Terms of Service before checkout.",
+      }),
+      { status: 409, headers }
+    );
+  }
 
-  const reqOrigin = request.headers.get("Origin") || "";
-  const baseUrl = isAllowedOrigin(reqOrigin)
-    ? reqOrigin
-    : String(env.SITE_URL || "https://www.checkmytoy.com").replace(/\/+$/, "");
+  const clientIp =
+    (request.headers.get("CF-Connecting-IP") ||
+      request.headers.get("X-Forwarded-For") ||
+      "unavailable")
+      .split(",")[0]
+      .trim()
+      .slice(0, 64);
+  const userAgent = String(request.headers.get("User-Agent") || "unavailable").slice(0, 250);
+  const secGpcHeader = request.headers.get("Sec-GPC") === "1";
+  const gpcSignal = secGpcHeader || body.gpcSignal === true ? "1" : "0";
+  const consentTimestampUtc = new Date().toISOString();
 
-  const successUrl =
-    baseUrl +
-    "/?bos_checkout=success&session_id={CHECKOUT_SESSION_ID}" +
-    (safeVin !== "UNSPECIFIED" ? "&vin=" + encodeURIComponent(safeVin) : "");
-  const cancelUrl =
-    baseUrl +
-    "/?bos_checkout=canceled" +
-    (safeVin !== "UNSPECIFIED" ? "&vin=" + encodeURIComponent(safeVin) : "");
+  const baseUrl = resolveBaseUrl(env, origin);
+  const successUrl = `${baseUrl}/?bos_checkout=success&session_id={CHECKOUT_SESSION_ID}&vin=${encodeURIComponent(vin)}`;
+  const cancelUrl = `${baseUrl}/?bos_checkout=canceled&vin=${encodeURIComponent(vin)}`;
 
-  const params = new URLSearchParams();
-  params.set("mode", "payment");
-  params.set("payment_method_types[0]", "card");
-  params.set("line_items[0][quantity]", "1");
-  params.set("line_items[0][price_data][currency]", "usd");
-  params.set("line_items[0][price_data][unit_amount]", String(FORM_BOS_UNIT_AMOUNT_CENTS));
-  params.set("line_items[0][price_data][product_data][name]", "Form CMT-BOS-50 — 50-State Powersports Bill of Sale PDF");
-  params.set(
-    "line_items[0][price_data][product_data][description]",
-    safeVin !== "UNSPECIFIED"
-      ? "VIN-Prefilled 50-State Powersports Transfer Contract & UCC § 2-312 Lien-Free Promise (VIN: " + safeVin + ")"
-      : "50-State Powersports Bill of Sale & UCC § 2-312 Lien-Free Promise (Instant Printable 1-Page PDF)"
+  // Build Stripe Checkout Session form payload (server-locked $6.99 USD; ignores client amount_cents)
+  const form = new URLSearchParams();
+  form.set("mode", "payment");
+  form.set("success_url", successUrl);
+  form.set("cancel_url", cancelUrl);
+  form.set("billing_address_collection", "auto");
+  form.set("customer_creation", "if_required");
+  form.set("submit_type", "pay");
+
+  const configuredPriceId =
+    env && env.STRIPE_BOS_PRICE_ID ? String(env.STRIPE_BOS_PRICE_ID).trim() : "";
+
+  if (configuredPriceId && configuredPriceId.startsWith("price_")) {
+    form.set("line_items[0][price]", configuredPriceId);
+    form.set("line_items[0][quantity]", "1");
+  } else {
+    form.set("line_items[0][price_data][currency]", BOS_CURRENCY);
+    form.set("line_items[0][price_data][unit_amount]", String(BOS_UNIT_AMOUNT_CENTS));
+    form.set(
+      "line_items[0][price_data][product_data][name]",
+      "Form CMT-BOS-50 — 50-State Powersports Bill of Sale PDF"
+    );
+    form.set(
+      "line_items[0][price_data][product_data][description]",
+      `Proprietary VIN-prefilled 1-page powersports Bill of Sale software PDF (VIN: ${vin}). Instant digital on-screen unlock with emailed receipt; no physical shipping. Not a government/DMV form and not legal advice.`
+    );
+    form.set("line_items[0][quantity]", "1");
+  }
+
+  // Optional Stripe Tax activation once NJ ST-50 status is verified
+  if (env && String(env.STRIPE_AUTOMATIC_TAX || "").toLowerCase() === "true") {
+    form.set("automatic_tax[enabled]", "true");
+  }
+
+  // Statement descriptor & Visa Compelling Evidence 3.0 (CE 3.0) metadata
+  form.set("payment_intent_data[statement_descriptor]", STATEMENT_DESCRIPTOR);
+  form.set(
+    "payment_intent_data[description]",
+    `CheckMyToy Form CMT-BOS-50 Digital PDF — VIN ${vin}`
   );
-  params.set("success_url", successUrl);
-  params.set("cancel_url", cancelUrl);
-  params.set("client_reference_id", safeVin);
-  params.set("submit_type", "pay");
 
-  // Visa Compelling Evidence 3.0 (CE 3.0) Audit Trail Metadata
-  params.set("metadata[form_code]", "CMT-BOS-50");
-  params.set("metadata[product]", "cmt_bos_50");
-  params.set("metadata[vin]", safeVin);
-  params.set("metadata[clickwrap_accepted]", "true");
-  params.set("metadata[clickwrap_version]", clickwrapVersion);
-  params.set("metadata[accepted_at_utc]", new Date().toISOString());
-  params.set("metadata[client_ip]", clientIp);
-  params.set("metadata[user_agent]", userAgent);
-  params.set("metadata[gpc_signal]", gpcHeader ? "1" : "0");
+  const ce3Metadata = {
+    product: "cmt_bos_50",
+    form_code: "CMT-BOS-50",
+    vin: vin,
+    asset_type: "VIN",
+    amount_usd: "6.99",
+    fulfillment_type: "instant_digital_pdf",
+    clickwrap_accepted: "true",
+    clickwrap_version: clickwrapVersion,
+    clickwrap_timestamp_utc: consentTimestampUtc,
+    client_ip: clientIp,
+    user_agent: userAgent,
+    gpc_signal: gpcSignal,
+  };
 
-  const idempotencyKey =
-    typeof crypto !== "undefined" && typeof crypto.randomUUID === "function"
-      ? "cmt-bos-" + crypto.randomUUID()
-      : "cmt-bos-" + Date.now() + "-" + Math.random().toString(36).slice(2, 10);
+  for (const [k, v] of Object.entries(ce3Metadata)) {
+    form.set(`metadata[${k}]`, v);
+    form.set(`payment_intent_data[metadata][${k}]`, v);
+  }
 
   try {
     const stripeRes = await fetch("https://api.stripe.com/v1/checkout/sessions", {
       method: "POST",
       headers: {
-        "Authorization": "Bearer " + env.STRIPE_SECRET_KEY,
+        Authorization: `Bearer ${stripeSecretKey}`,
         "Content-Type": "application/x-www-form-urlencoded",
-        "Idempotency-Key": idempotencyKey
       },
-      body: params.toString()
+      body: form.toString(),
     });
 
-    const stripeData = await stripeRes.json().catch(() => ({}));
-    if (!stripeRes.ok || !stripeData || !stripeData.url) {
-      const msg = (stripeData && stripeData.error && stripeData.error.message) || "Stripe Checkout rejected the session request.";
-      return new Response(JSON.stringify({ error: msg }), { status: 502, headers });
+    const data = await stripeRes.json().catch(() => ({}));
+    if (!stripeRes.ok || !data || !data.url) {
+      return new Response(
+        JSON.stringify({
+          error:
+            "Unable to start $6.99 USD Stripe Checkout session. Please try again or contact support@checkmytoy.com.",
+        }),
+        { status: 502, headers }
+      );
     }
 
     return new Response(
       JSON.stringify({
-        id: stripeData.id,
-        url: stripeData.url
+        id: data.id,
+        url: data.url,
       }),
       { status: 200, headers }
     );
-  } catch (err) {
+  } catch {
     return new Response(
-      JSON.stringify({ error: "Network error communicating with Stripe Checkout. Please try again." }),
+      JSON.stringify({
+        error:
+          "Checkout is temporarily unavailable. Please try again shortly or message us via Support Chat / support@checkmytoy.com.",
+      }),
       { status: 502, headers }
     );
   }

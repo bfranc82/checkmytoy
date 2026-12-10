@@ -1,19 +1,53 @@
-/**
- * CheckMyToy LLC (www.checkmytoy.com) — Cloudflare Pages Edge Function
- * Route: POST /api/stripe-webhook
- * File Path: functions/api/stripe-webhook.js
- * Canonical Version: v38 (Web Crypto HMAC-SHA256 + Idempotent Upstash + Resend CE 3.0 Receipt)
- *
- * Required Encrypted Secrets in Cloudflare Pages:
- *   - STRIPE_WEBHOOK_SECRET (whsec_...)
- * Optional Encrypted Secrets:
- *   - RESEND_API_KEY (re_...)
- *   - RESEND_FROM_EMAIL (default: "CheckMyToy Support <support@checkmytoy.com>")
- *   - UPSTASH_REDIS_REST_URL
- *   - UPSTASH_REDIS_REST_TOKEN
- */
+// ============================================================================
+// CHECKMYTOY LLC — CLOUDFLARE PAGES EDGE FUNCTION (/api/stripe-webhook)
+// Edge V8 Web Crypto HMAC-SHA256 Stripe Webhook + Visa CE 3.0 Audit + Resend Receipt
+// Version: v38 rev8 (December 9, 2026) — Subscribed Event: checkout.session.completed
+// ============================================================================
 
 const SIGNATURE_TOLERANCE_SECONDS = 300; // 5-minute replay protection window
+
+function jsonResponse(payload, status = 200) {
+  return new Response(JSON.stringify(payload), {
+    status,
+    headers: {
+      "Content-Type": "application/json; charset=utf-8",
+      "Cache-Control": "no-store",
+    },
+  });
+}
+
+function escapeHtml(str) {
+  return String(str || "")
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;")
+    .replace(/'/g, "&#39;");
+}
+
+function parseStripeSignatureHeader(headerValue) {
+  const result = { timestamp: null, signatures: [] };
+  if (!headerValue) return result;
+  const parts = String(headerValue).split(",");
+  for (const part of parts) {
+    const idx = part.indexOf("=");
+    if (idx === -1) continue;
+    const key = part.slice(0, idx).trim();
+    const val = part.slice(idx + 1).trim();
+    if (key === "t" && /^\d+$/.test(val)) {
+      result.timestamp = Number(val);
+    } else if (key === "v1" && /^[a-f0-9]{64}$/i.test(val)) {
+      result.signatures.push(val.toLowerCase());
+    }
+  }
+  return result;
+}
+
+function bytesToHex(bytes) {
+  return Array.from(bytes)
+    .map((b) => b.toString(16).padStart(2, "0"))
+    .join("");
+}
 
 function timingSafeEqualHex(a, b) {
   if (typeof a !== "string" || typeof b !== "string" || a.length !== b.length) {
@@ -26,149 +60,227 @@ function timingSafeEqualHex(a, b) {
   return diff === 0;
 }
 
-async function computeHmacSha256Hex(secret, payload) {
-  const enc = new TextEncoder();
+async function verifyStripeWebhookSignature(rawBody, sigHeader, webhookSecret) {
+  const parsed = parseStripeSignatureHeader(sigHeader);
+  if (!parsed.timestamp || parsed.signatures.length === 0) {
+    return { valid: false, reason: "Missing timestamp or v1 signature." };
+  }
+
+  const nowSec = Math.floor(Date.now() / 1000);
+  if (Math.abs(nowSec - parsed.timestamp) > SIGNATURE_TOLERANCE_SECONDS) {
+    return { valid: false, reason: "Signature timestamp outside tolerance window." };
+  }
+
+  const encoder = new TextEncoder();
   const key = await crypto.subtle.importKey(
     "raw",
-    enc.encode(secret),
+    encoder.encode(webhookSecret),
     { name: "HMAC", hash: "SHA-256" },
     false,
     ["sign"]
   );
-  const sigBuf = await crypto.subtle.sign("HMAC", key, enc.encode(payload));
-  const bytes = new Uint8Array(sigBuf);
-  let hex = "";
-  for (let i = 0; i < bytes.length; i++) {
-    hex += bytes[i].toString(16).padStart(2, "0");
-  }
-  return hex;
+
+  const signedPayload = `${parsed.timestamp}.${rawBody}`;
+  const sigBuffer = await crypto.subtle.sign("HMAC", key, encoder.encode(signedPayload));
+  const expectedHex = bytesToHex(new Uint8Array(sigBuffer));
+
+  const matched = parsed.signatures.some((candidate) => timingSafeEqualHex(candidate, expectedHex));
+  return matched
+    ? { valid: true }
+    : { valid: false, reason: "Signature verification mismatch." };
 }
 
-async function verifyStripeSignature(rawBody, sigHeader, webhookSecret) {
-  if (!sigHeader || !webhookSecret) return false;
-  const parts = sigHeader.split(",").map((p) => p.trim());
-  let timestamp = null;
-  const v1Signatures = [];
-  for (const part of parts) {
-    const idx = part.indexOf("=");
-    if (idx === -1) continue;
-    const k = part.slice(0, idx);
-    const v = part.slice(idx + 1);
-    if (k === "t") timestamp = Number(v);
-    if (k === "v1") v1Signatures.push(v);
-  }
-  if (!timestamp || !Number.isFinite(timestamp) || v1Signatures.length === 0) {
-    return false;
-  }
-  const nowSec = Math.floor(Date.now() / 1000);
-  if (Math.abs(nowSec - timestamp) > SIGNATURE_TOLERANCE_SECONDS) {
-    return false;
-  }
-  const expected = await computeHmacSha256Hex(webhookSecret, timestamp + "." + rawBody);
-  for (const candidate of v1Signatures) {
-    if (timingSafeEqualHex(expected, candidate)) return true;
-  }
-  return false;
-}
-
-async function claimIdempotentEvent(env, eventId) {
-  if (!env || !env.UPSTASH_REDIS_REST_URL || !env.UPSTASH_REDIS_REST_TOKEN) {
-    return true; // Graceful $0-burn fallback when Redis is unset
-  }
+async function claimIdempotencyEvent(env, eventId) {
+  const url = env && env.UPSTASH_REDIS_REST_URL;
+  const token = env && env.UPSTASH_REDIS_REST_TOKEN;
+  if (!url || !token || !eventId) return { duplicate: false };
+  const key = `cmt:stripe:evt:${eventId}`;
   try {
-    const res = await fetch(env.UPSTASH_REDIS_REST_URL, {
+    // Atomic SET NX EX 604800 (7-day deduplication window for Stripe retries)
+    const res = await fetch(`${url}/set/${encodeURIComponent(key)}/1?EX=604800&NX=true`, {
+      method: "POST",
+      headers: { Authorization: `Bearer ${token}` },
+    });
+    if (!res.ok) return { duplicate: false };
+    const data = await res.json();
+    return { duplicate: data.result !== "OK" };
+  } catch {
+    return { duplicate: false };
+  }
+}
+
+async function logCe3AuditRecord(env, sessionId, record) {
+  const url = env && env.UPSTASH_REDIS_REST_URL;
+  const token = env && env.UPSTASH_REDIS_REST_TOKEN;
+  if (!url || !token || !sessionId) return;
+  const key = `cmt:ce3:bos:${sessionId}`;
+  try {
+    await fetch(`${url}/set/${encodeURIComponent(key)}?EX=7776000`, {
       method: "POST",
       headers: {
-        "Authorization": "Bearer " + env.UPSTASH_REDIS_REST_TOKEN,
-        "Content-Type": "application/json"
+        Authorization: `Bearer ${token}`,
+        "Content-Type": "application/json",
       },
-      body: JSON.stringify(["SET", "cmt:stripe:evt:" + eventId, "1", "NX", "EX", 604800])
+      body: JSON.stringify(record),
     });
-    if (!res.ok) return true;
-    const data = await res.json();
-    return data && data.result === "OK";
-  } catch (e) {
-    return true;
+  } catch {
+    // Non-blocking audit log fallback (primary CE 3.0 record persists in Stripe PaymentIntent metadata)
   }
 }
 
-async function sendReceiptEmail(env, session) {
-  if (!env || !env.RESEND_API_KEY) return;
-  const customerEmail = session && session.customer_details && session.customer_details.email;
-  if (!customerEmail) return;
+async function sendResendReceiptEmail(env, details) {
+  const resendApiKey = env && env.RESEND_API_KEY ? String(env.RESEND_API_KEY).trim() : "";
+  if (!resendApiKey || !details.customerEmail) {
+    return { sent: false, reason: !resendApiKey ? "resend_not_configured" : "no_customer_email" };
+  }
 
-  const vin = (session.metadata && session.metadata.vin) || "UNSPECIFIED";
-  const fromAddr = env.RESEND_FROM_EMAIL || "CheckMyToy Support <support@checkmytoy.com>";
-  const returnLink =
-    "https://www.checkmytoy.com/?bos_checkout=success&session_id=" +
-    encodeURIComponent(session.id) +
-    (vin !== "UNSPECIFIED" ? "&vin=" + encodeURIComponent(vin) : "");
+  const fromEmail =
+    (env && env.RESEND_FROM_EMAIL) || "CheckMyToy Support <support@checkmytoy.com>";
+  const replyToEmail = (env && env.SUPPORT_TO_EMAIL) || "support@checkmytoy.com";
 
-  const html =
-    '<div style="font-family:Inter,Arial,sans-serif;max-width:600px;margin:0 auto;color:#0F172A;line-height:1.6;">' +
-    '<h2 style="color:#0284C7;margin-bottom:8px;">CheckMyToy LLC — Order Confirmation &amp; Receipt</h2>' +
-    '<p>Thank you for purchasing <strong>Form CMT-BOS-50 (50-State Powersports Bill of Sale)</strong>.</p>' +
-    '<table style="width:100%;border-collapse:collapse;margin:16px 0;font-size:14px;">' +
-    '<tr><td style="padding:8px;border:1px solid #E2E8F0;font-weight:bold;">Product</td><td style="padding:8px;border:1px solid #E2E8F0;">Form CMT-BOS-50 — 50-State Powersports Bill of Sale PDF</td></tr>' +
-    '<tr><td style="padding:8px;border:1px solid #E2E8F0;font-weight:bold;">VIN Scanned</td><td style="padding:8px;border:1px solid #E2E8F0;font-family:monospace;">' + vin + '</td></tr>' +
-    '<tr><td style="padding:8px;border:1px solid #E2E8F0;font-weight:bold;">Amount Paid</td><td style="padding:8px;border:1px solid #E2E8F0;">$6.99 USD (Paid via Stripe)</td></tr>' +
-    '<tr><td style="padding:8px;border:1px solid #E2E8F0;font-weight:bold;">Order Session ID</td><td style="padding:8px;border:1px solid #E2E8F0;font-family:monospace;font-size:12px;">' + session.id + '</td></tr>' +
-    '</table>' +
-    '<p><a href="' + returnLink + '" style="display:inline-block;background:#0284C7;color:#FFFFFF;text-decoration:none;font-weight:bold;padding:12px 20px;border-radius:8px;">Re-Open &amp; Print Your Unlocked Bill of Sale PDF &rarr;</a></p>' +
-    '<p style="font-size:12px;color:#475569;margin-top:20px;">Need assistance? Reply or email support@checkmytoy.com.<br/>CheckMyToy LLC • 971 US Highway 202N, Ste N, Branchburg, NJ 08876 • www.checkmytoy.com</p>' +
-    '</div>';
+  const receiptHtml = `
+    <div style="font-family:Inter,Arial,sans-serif;color:#0F172A;max-width:620px;margin:0 auto;">
+      <div style="background:#0F172A;color:#FFFFFF;padding:18px 22px;border-radius:12px 12px 0 0;">
+        <div style="font-size:11px;font-weight:700;letter-spacing:0.08em;text-transform:uppercase;color:#38BDF8;">CheckMyToy LLC &bull; Digital Receipt</div>
+        <h2 style="margin:6px 0 0 0;font-size:19px;">Form CMT-BOS-50 Payment Confirmed ($${escapeHtml(details.amountFormatted)} USD)</h2>
+      </div>
+      <div style="border:1px solid #CBD5E1;border-top:none;border-radius:0 0 12px 12px;padding:20px 22px;background:#FFFFFF;">
+        <p style="font-size:14px;line-height:1.55;margin-top:0;">Thank you for using <strong>CheckMyToy.com</strong>. Your one-time payment of <strong>$${escapeHtml(details.amountFormatted)} USD</strong> has been confirmed and your customized 1-page <strong>Form CMT-BOS-50 (50-State Powersports Bill of Sale PDF)</strong> was unlocked immediately on-screen for printing or saving to your device. <strong>No physical goods are shipped.</strong></p>
 
-  await fetch("https://api.resend.com/emails", {
-    method: "POST",
-    headers: {
-      "Authorization": "Bearer " + env.RESEND_API_KEY,
-      "Content-Type": "application/json"
-    },
-    body: JSON.stringify({
-      from: fromAddr,
-      to: [customerEmail],
-      reply_to: "support@checkmytoy.com",
-      subject: "Your Unlocked Form CMT-BOS-50 Bill of Sale Receipt" + (vin !== "UNSPECIFIED" ? " (" + vin + ")" : ""),
-      html
-    })
-  });
+        <table style="width:100%;border-collapse:collapse;font-size:13px;margin:16px 0;">
+          <tr><td style="padding:7px 10px;border:1px solid #CBD5E1;background:#F8FAFC;font-weight:700;width:38%;">Deliverable</td><td style="padding:7px 10px;border:1px solid #CBD5E1;">Form CMT-BOS-50 — 50-State Powersports Bill of Sale PDF (Proprietary Software Template)</td></tr>
+          <tr><td style="padding:7px 10px;border:1px solid #CBD5E1;background:#F8FAFC;font-weight:700;">17-Digit VIN</td><td style="padding:7px 10px;border:1px solid #CBD5E1;font-family:monospace;font-weight:700;">${escapeHtml(details.vin)}</td></tr>
+          <tr><td style="padding:7px 10px;border:1px solid #CBD5E1;background:#F8FAFC;font-weight:700;">Amount Paid</td><td style="padding:7px 10px;border:1px solid #CBD5E1;"><strong>$${escapeHtml(details.amountFormatted)} USD</strong> (One-Time &bull; Zero Subscriptions)</td></tr>
+          <tr><td style="padding:7px 10px;border:1px solid #CBD5E1;background:#F8FAFC;font-weight:700;">Card Statement Descriptor</td><td style="padding:7px 10px;border:1px solid #CBD5E1;"><strong>CHECKMYTOY.COM</strong></td></tr>
+          <tr><td style="padding:7px 10px;border:1px solid #CBD5E1;background:#F8FAFC;font-weight:700;">Checkout Reference</td><td style="padding:7px 10px;border:1px solid #CBD5E1;font-family:monospace;font-size:12px;">${escapeHtml(details.sessionId)}</td></tr>
+          <tr><td style="padding:7px 10px;border:1px solid #CBD5E1;background:#F8FAFC;font-weight:700;">Confirmed (UTC)</td><td style="padding:7px 10px;border:1px solid #CBD5E1;">${escapeHtml(details.paidAtUtc)}</td></tr>
+          <tr><td style="padding:7px 10px;border:1px solid #CBD5E1;background:#F8FAFC;font-weight:700;">Legal Terms Accepted</td><td style="padding:7px 10px;border:1px solid #CBD5E1;">18+ Clickwrap v${escapeHtml(details.clickwrapVersion)} (<a href="https://www.checkmytoy.com/terms.html" style="color:#0284C7;">Terms</a> &bull; <a href="https://www.checkmytoy.com/refunds.html" style="color:#0284C7;">Refunds</a>)</td></tr>
+        </table>
+
+        <div style="background:#F0F9FF;border:1px solid #BAE6FD;border-radius:8px;padding:12px 14px;font-size:12.5px;line-height:1.5;color:#0C4A6E;">
+          <strong>Need to Reprint or Request Support?</strong> Reply directly to this email, message us via the floating <strong>Support Chat</strong> at <a href="https://www.checkmytoy.com/#support" style="color:#0284C7;">www.checkmytoy.com</a>, or email <a href="mailto:support@checkmytoy.com" style="color:#0284C7;">support@checkmytoy.com</a> with your VIN and checkout reference above. We respond within 1 business day (Mon&ndash;Fri, 9:00 AM &ndash; 6:00 PM ET) and issue 100% refunds within 14 calendar days for verified technical delivery issues or accidental duplicate charges.
+        </div>
+
+        <p style="font-size:11px;color:#64748B;margin-top:16px;line-height:1.45;">
+          <em>Notice: Form CMT-BOS-50 is a proprietary CheckMyToy software template &mdash; not a government/DMV form and not legal advice. CheckMyToy LLC is not a law firm, not a Consumer Reporting Agency (Non-FCRA), and not a party to your private-party transaction.</em><br/><br/>
+          CheckMyToy LLC (NJ Entity #0451550823) &bull; Registered Office: 971 US Highway 202N, Ste N, Branchburg, NJ 08876 &bull; https://www.checkmytoy.com
+        </p>
+      </div>
+    </div>
+  `;
+
+  try {
+    const res = await fetch("https://api.resend.com/emails", {
+      method: "POST",
+      headers: {
+        Authorization: `Bearer ${resendApiKey}`,
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify({
+        from: fromEmail,
+        to: [details.customerEmail],
+        reply_to: replyToEmail,
+        subject: `CheckMyToy Receipt: Form CMT-BOS-50 ($${details.amountFormatted} USD) — VIN ${details.vin}`,
+        html: receiptHtml,
+      }),
+    });
+    return { sent: res.ok, status: res.status };
+  } catch {
+    return { sent: false, reason: "network_error" };
+  }
 }
 
 export async function onRequestPost(context) {
   const { request, env } = context;
-  const jsonHeaders = { "Content-Type": "application/json; charset=utf-8", "Cache-Control": "no-store" };
 
-  if (!env || !env.STRIPE_WEBHOOK_SECRET) {
-    return new Response(JSON.stringify({ error: "STRIPE_WEBHOOK_SECRET not configured." }), { status: 500, headers: jsonHeaders });
+  const webhookSecret =
+    env && env.STRIPE_WEBHOOK_SECRET ? String(env.STRIPE_WEBHOOK_SECRET).trim() : "";
+  if (!webhookSecret) {
+    return jsonResponse({ received: false, error: "Webhook endpoint not configured." }, 500);
   }
 
-  // Read exact raw bytes before any JSON parsing
-  const rawBody = await request.text();
   const sigHeader = request.headers.get("Stripe-Signature") || "";
+  const rawBody = await request.text();
 
-  const isValid = await verifyStripeSignature(rawBody, sigHeader, env.STRIPE_WEBHOOK_SECRET);
-  if (!isValid) {
-    return new Response(JSON.stringify({ error: "Invalid Stripe webhook signature." }), { status: 400, headers: jsonHeaders });
+  const verification = await verifyStripeWebhookSignature(rawBody, sigHeader, webhookSecret);
+  if (!verification.valid) {
+    return jsonResponse({ received: false, error: "Invalid webhook signature." }, 400);
   }
 
   let event;
   try {
     event = JSON.parse(rawBody);
-  } catch (e) {
-    return new Response(JSON.stringify({ error: "Malformed webhook JSON." }), { status: 400, headers: jsonHeaders });
+  } catch {
+    return jsonResponse({ received: false, error: "Malformed webhook JSON." }, 400);
   }
 
-  if (event.type === "checkout.session.completed") {
-    const session = event.data && event.data.object;
-    if (session && session.payment_status === "paid") {
-      const firstDelivery = await claimIdempotentEvent(env, event.id);
-      if (firstDelivery) {
-        try {
-          context.waitUntil(sendReceiptEmail(env, session).catch(() => {}));
-        } catch (e) {}
-      }
-    }
+  if (!event || !event.id || !event.type) {
+    return jsonResponse({ received: false, error: "Invalid Stripe event structure." }, 400);
   }
 
-  return new Response(JSON.stringify({ received: true, id: event.id }), { status: 200, headers: jsonHeaders });
+  // Only process completed Checkout Sessions; acknowledge all other events cleanly with 200 OK
+  if (event.type !== "checkout.session.completed") {
+    return jsonResponse({ received: true, ignored: true, type: event.type }, 200);
+  }
+
+  // Deduplicate Stripe webhook retries via Upstash Redis (if configured)
+  const dedup = await claimIdempotencyEvent(env, event.id);
+  if (dedup.duplicate) {
+    return jsonResponse({ received: true, duplicate: true, eventId: event.id }, 200);
+  }
+
+  const session = (event.data && event.data.object) || {};
+  if (session.payment_status !== "paid") {
+    return jsonResponse({ received: true, skipped: "payment_not_settled" }, 200);
+  }
+
+  const meta = session.metadata || {};
+  const rawVin = String(meta.vin || "").trim().toUpperCase().replace(/[^A-HJ-NPR-Z0-9]/g, "");
+  const vin = rawVin.length === 17 ? rawVin : "UNSPECIFIED";
+  const clickwrapVersion = String(meta.clickwrap_version || "2026-12-09");
+  const amountCents = Number(session.amount_total || 699);
+  const amountFormatted = (amountCents / 100).toFixed(2);
+  const customerEmail = String(
+    (session.customer_details && session.customer_details.email) || session.customer_email || ""
+  ).trim();
+  const paidAtUtc = new Date().toISOString();
+
+  // Send transactional digital receipt via Plus Five Five, Inc. d/b/a Resend
+  const receiptResult = await sendResendReceiptEmail(env, {
+    customerEmail,
+    vin,
+    amountFormatted,
+    sessionId: String(session.id || ""),
+    clickwrapVersion,
+    paidAtUtc,
+  });
+
+  // Record de-identified Visa CE 3.0 audit log in Upstash Redis (zero raw card data)
+  await logCe3AuditRecord(env, session.id, {
+    event_id: event.id,
+    session_id: session.id,
+    payment_intent: session.payment_intent || null,
+    product: meta.product || "cmt_bos_50",
+    vin: vin,
+    amount_total_cents: amountCents,
+    currency: session.currency || "usd",
+    clickwrap_accepted: meta.clickwrap_accepted === "true",
+    clickwrap_version: clickwrapVersion,
+    clickwrap_timestamp_utc: meta.clickwrap_timestamp_utc || null,
+    client_ip: meta.client_ip || null,
+    user_agent: meta.user_agent || null,
+    gpc_signal: meta.gpc_signal || "0",
+    receipt_sent: receiptResult.sent,
+    paid_at_utc: paidAtUtc,
+  });
+
+  return jsonResponse(
+    {
+      received: true,
+      eventId: event.id,
+      sessionId: session.id,
+      receiptSent: receiptResult.sent,
+    },
+    200
+  );
 }
