@@ -1,7 +1,7 @@
 // ============================================================================
 // CHECKMYTOY LLC — CLOUDFLARE PAGES EDGE FUNCTION (/api/create-checkout-session)
 // Standalone $6.99 Form CMT-BOS-50 Stripe Checkout Creator (Edge V8 Native)
-// Version: v38 rev9 (December 10, 2026) — Card-Safe Statement Descriptor & JSON Error Fix
+// Version: v38 rev11 (December 10, 2026) — Stripe Managed Payments Tax Code Support
 // ============================================================================
 
 const ALLOWED_ORIGINS = new Set([
@@ -12,6 +12,10 @@ const ALLOWED_ORIGINS = new Set([
 const CANONICAL_CLICKWRAP_VERSION = "2026-12-09";
 const BOS_UNIT_AMOUNT_CENTS = 699;
 const BOS_CURRENCY = "usd";
+// Eligible Stripe Managed Payments digital tax code:
+// txcd_10103000 = Software as a service (SaaS) - personal use
+// Override anytime via Cloudflare Pages env var STRIPE_PRODUCT_TAX_CODE if desired.
+const DEFAULT_MANAGED_TAX_CODE = "txcd_10103000";
 
 function isAllowedOrigin(origin) {
   if (!origin) return true;
@@ -39,12 +43,36 @@ function corsHeaders(origin) {
   };
 }
 
-function resolveBaseUrl(env, origin) {
+function sanitizeHttpBaseUrl(candidate) {
+  const cleaned = String(candidate || "")
+    .trim()
+    .replace(/^["']+|["']+$/g, "")
+    .replace(/\s+/g, "")
+    .replace(/\/+$/, "");
+  if (!cleaned) return "";
+  try {
+    const parsed = new URL(cleaned);
+    if (parsed.protocol === "https:" || parsed.protocol === "http:") {
+      return parsed.origin;
+    }
+  } catch {
+    return "";
+  }
+  return "";
+}
+
+function resolveBaseUrl(env, origin, requestUrl) {
   if (env && env.SITE_BASE_URL) {
-    return String(env.SITE_BASE_URL).replace(/\/+$/, "");
+    const fromEnv = sanitizeHttpBaseUrl(env.SITE_BASE_URL);
+    if (fromEnv) return fromEnv;
   }
   if (origin && isAllowedOrigin(origin)) {
-    return origin.replace(/\/+$/, "");
+    const fromOrigin = sanitizeHttpBaseUrl(origin);
+    if (fromOrigin) return fromOrigin;
+  }
+  if (requestUrl) {
+    const fromReq = sanitizeHttpBaseUrl(requestUrl);
+    if (fromReq && isAllowedOrigin(fromReq)) return fromReq;
   }
   return "https://www.checkmytoy.com";
 }
@@ -56,7 +84,7 @@ export async function onRequestOptions(context) {
 
 export async function onRequestPost(context) {
   const { request, env } = context;
-  const origin = request.headers.get("Origin") || "";
+  const origin = (request.headers.get("Origin") || "").trim();
   const headers = corsHeaders(origin);
 
   if (origin && !isAllowedOrigin(origin)) {
@@ -141,13 +169,11 @@ export async function onRequestPost(context) {
   const gpcSignal = secGpcHeader || body.gpcSignal === true ? "1" : "0";
   const consentTimestampUtc = new Date().toISOString();
 
-  const baseUrl = resolveBaseUrl(env, origin);
+  const baseUrl = resolveBaseUrl(env, origin, request.url);
   const successUrl = `${baseUrl}/?bos_checkout=success&session_id={CHECKOUT_SESSION_ID}&vin=${encodeURIComponent(vin)}`;
   const cancelUrl = `${baseUrl}/?bos_checkout=canceled&vin=${encodeURIComponent(vin)}`;
 
-  // Build Stripe Checkout Session form payload (server-locked $6.99; ignores client amount_cents)
-  // Note: Card statement descriptor ("CHECKMYTOY.COM") is inherited automatically from Stripe Dashboard
-  // Business Settings -> Public details (Stripe rejects payment_intent_data[statement_descriptor] on card payments).
+  // Build Stripe Checkout Session form payload (server-locked $6.99; Stripe Managed Payments compatible)
   const form = new URLSearchParams();
   form.set("mode", "payment");
   form.set("success_url", successUrl);
@@ -158,6 +184,10 @@ export async function onRequestPost(context) {
 
   const configuredPriceId =
     env && env.STRIPE_BOS_PRICE_ID ? String(env.STRIPE_BOS_PRICE_ID).trim() : "";
+  const productTaxCode =
+    env && env.STRIPE_PRODUCT_TAX_CODE
+      ? String(env.STRIPE_PRODUCT_TAX_CODE).trim()
+      : DEFAULT_MANAGED_TAX_CODE;
 
   if (configuredPriceId && configuredPriceId.startsWith("price_")) {
     form.set("line_items[0][price]", configuredPriceId);
@@ -173,13 +203,12 @@ export async function onRequestPost(context) {
       "line_items[0][price_data][product_data][description]",
       `VIN-prefilled 1-page powersports Bill of Sale PDF (VIN: ${vin}). Instant digital on-screen unlock with emailed receipt; no physical shipping. Not a government/DMV form and not legal advice.`
     );
+    form.set("line_items[0][price_data][product_data][tax_code]", productTaxCode);
     form.set("line_items[0][quantity]", "1");
   }
 
-  // Optional Stripe Tax activation once NJ ST-50 status is verified
-  if (env && String(env.STRIPE_AUTOMATIC_TAX || "").toLowerCase() === "true") {
-    form.set("automatic_tax[enabled]", "true");
-  }
+  // Note: Do NOT pass automatic_tax[enabled]=true when Stripe Managed Payments is active,
+  // because Managed Payments automatically calculates, collects, and remits indirect tax.
 
   // PaymentIntent description & Visa Compelling Evidence 3.0 (CE 3.0) metadata
   form.set(
@@ -223,14 +252,21 @@ export async function onRequestPost(context) {
         data && data.error && data.error.message ? String(data.error.message) : "";
       const stripeCode =
         data && data.error && data.error.code ? String(data.error.code) : "";
-      // Return HTTP 400 (never 502) so Cloudflare's proxy preserves our JSON body instead of swapping in an HTML 502 page
+      const stripeParam =
+        data && data.error && data.error.param ? String(data.error.param) : "";
       return new Response(
         JSON.stringify({
           error:
             "Unable to start $6.99 Stripe Checkout session. Please try again or contact support@checkmytoy.com.",
           stripe_status: stripeRes.status,
           stripe_code: stripeCode || undefined,
+          stripe_param: stripeParam || undefined,
           stripe_detail: stripeMsg || undefined,
+          sent_urls: {
+            base_url: baseUrl,
+            success_url: successUrl,
+            cancel_url: cancelUrl,
+          },
         }),
         { status: 400, headers }
       );
@@ -244,7 +280,6 @@ export async function onRequestPost(context) {
       { status: 200, headers }
     );
   } catch (err) {
-    // Return HTTP 500 (never 502) so Cloudflare preserves JSON diagnostics
     return new Response(
       JSON.stringify({
         error:
