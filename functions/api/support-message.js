@@ -182,7 +182,7 @@ export async function onRequestPost(context) {
         <h2 style="margin:0 0 10px 0;color:#0284C7;">We received your message — CheckMyToy Support</h2>
         <p style="font-size:14px;line-height:1.5;">Thanks for reaching out to <strong>CheckMyToy LLC</strong>. Our team received your inquiry under <strong>${escapeHtml(topic)}</strong>${vin ? ` (VIN: <code>${escapeHtml(vin)}</code>)` : ""} and will respond within <strong>1 business day</strong> (Mon&ndash;Fri, 9:00 AM &ndash; 6:00 PM ET).</p>
         <p style="font-size:13px;color:#334155;background:#F8FAFC;border:1px solid #E2E8F0;border-radius:8px;padding:10px 12px;white-space:pre-wrap;">${escapeHtml(message)}</p>
-        <p style="font-size:11px;color:#64748B;margin-top:14px;">CheckMyToy LLC &bull; 971 US Highway 202N, Ste N, Branchburg, NJ 08876 &bull; Voicemail: (856) 367-8177 &bull; https://www.checkmytoy.com<br/>Reminder: On-site $6.99 USD Form CMT-BOS-50 charges appear on card statements as <strong>CHECKMYTOY.COM</strong>.</p>
+        <p style="font-size:11px;color:#64748B;margin-top:14px;">CheckMyToy LLC &bull; 971 US Highway 202N, Ste N, Branchburg, NJ 08876 &bull; Voicemail: (856) 367-8177 &bull; https://www.checkmytoy.com<br/>Reminder: On-site $6.99 Form CMT-BOS-50 charges appear on card statements as <strong>CHECKMYTOY.COM</strong>.</p>
       </div>
     `;
 

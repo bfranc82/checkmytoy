@@ -1,6 +1,6 @@
 // ============================================================================
 // CHECKMYTOY LLC — CLOUDFLARE PAGES EDGE FUNCTION (/api/create-checkout-session)
-// Standalone $6.99 USD Form CMT-BOS-50 Stripe Checkout Creator (Edge V8 Native)
+// Standalone $6.99 Form CMT-BOS-50 Stripe Checkout Creator (Edge V8 Native)
 // Version: v38 rev9 (December 10, 2026) — Card-Safe Statement Descriptor & JSON Error Fix
 // ============================================================================
 
@@ -145,7 +145,7 @@ export async function onRequestPost(context) {
   const successUrl = `${baseUrl}/?bos_checkout=success&session_id={CHECKOUT_SESSION_ID}&vin=${encodeURIComponent(vin)}`;
   const cancelUrl = `${baseUrl}/?bos_checkout=canceled&vin=${encodeURIComponent(vin)}`;
 
-  // Build Stripe Checkout Session form payload (server-locked $6.99 USD; ignores client amount_cents)
+  // Build Stripe Checkout Session form payload (server-locked $6.99; ignores client amount_cents)
   // Note: Card statement descriptor ("CHECKMYTOY.COM") is inherited automatically from Stripe Dashboard
   // Business Settings -> Public details (Stripe rejects payment_intent_data[statement_descriptor] on card payments).
   const form = new URLSearchParams();
@@ -227,7 +227,7 @@ export async function onRequestPost(context) {
       return new Response(
         JSON.stringify({
           error:
-            "Unable to start $6.99 USD Stripe Checkout session. Please try again or contact support@checkmytoy.com.",
+            "Unable to start $6.99 Stripe Checkout session. Please try again or contact support@checkmytoy.com.",
           stripe_status: stripeRes.status,
           stripe_code: stripeCode || undefined,
           stripe_detail: stripeMsg || undefined,

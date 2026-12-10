@@ -142,15 +142,15 @@ async function sendResendReceiptEmail(env, details) {
     <div style="font-family:Inter,Arial,sans-serif;color:#0F172A;max-width:620px;margin:0 auto;">
       <div style="background:#0F172A;color:#FFFFFF;padding:18px 22px;border-radius:12px 12px 0 0;">
         <div style="font-size:11px;font-weight:700;letter-spacing:0.08em;text-transform:uppercase;color:#38BDF8;">CheckMyToy LLC &bull; Digital Receipt</div>
-        <h2 style="margin:6px 0 0 0;font-size:19px;">Form CMT-BOS-50 Payment Confirmed ($${escapeHtml(details.amountFormatted)} USD)</h2>
+        <h2 style="margin:6px 0 0 0;font-size:19px;">Form CMT-BOS-50 Payment Confirmed ($${escapeHtml(details.amountFormatted)})</h2>
       </div>
       <div style="border:1px solid #CBD5E1;border-top:none;border-radius:0 0 12px 12px;padding:20px 22px;background:#FFFFFF;">
-        <p style="font-size:14px;line-height:1.55;margin-top:0;">Thank you for using <strong>CheckMyToy.com</strong>. Your one-time payment of <strong>$${escapeHtml(details.amountFormatted)} USD</strong> has been confirmed and your customized 1-page <strong>Form CMT-BOS-50 (50-State Powersports Bill of Sale PDF)</strong> was unlocked immediately on-screen for printing or saving to your device. <strong>No physical goods are shipped.</strong></p>
+        <p style="font-size:14px;line-height:1.55;margin-top:0;">Thank you for using <strong>CheckMyToy.com</strong>. Your one-time payment of <strong>$${escapeHtml(details.amountFormatted)}</strong> has been confirmed and your customized 1-page <strong>Form CMT-BOS-50 (50-State Powersports Bill of Sale PDF)</strong> was unlocked immediately on-screen for printing or saving to your device. <strong>No physical goods are shipped.</strong></p>
 
         <table style="width:100%;border-collapse:collapse;font-size:13px;margin:16px 0;">
           <tr><td style="padding:7px 10px;border:1px solid #CBD5E1;background:#F8FAFC;font-weight:700;width:38%;">Deliverable</td><td style="padding:7px 10px;border:1px solid #CBD5E1;">Form CMT-BOS-50 — 50-State Powersports Bill of Sale PDF (Proprietary Software Template)</td></tr>
           <tr><td style="padding:7px 10px;border:1px solid #CBD5E1;background:#F8FAFC;font-weight:700;">17-Digit VIN</td><td style="padding:7px 10px;border:1px solid #CBD5E1;font-family:monospace;font-weight:700;">${escapeHtml(details.vin)}</td></tr>
-          <tr><td style="padding:7px 10px;border:1px solid #CBD5E1;background:#F8FAFC;font-weight:700;">Amount Paid</td><td style="padding:7px 10px;border:1px solid #CBD5E1;"><strong>$${escapeHtml(details.amountFormatted)} USD</strong> (One-Time &bull; Zero Subscriptions)</td></tr>
+          <tr><td style="padding:7px 10px;border:1px solid #CBD5E1;background:#F8FAFC;font-weight:700;">Amount Paid</td><td style="padding:7px 10px;border:1px solid #CBD5E1;"><strong>$${escapeHtml(details.amountFormatted)}</strong> (One-Time &bull; Zero Subscriptions)</td></tr>
           <tr><td style="padding:7px 10px;border:1px solid #CBD5E1;background:#F8FAFC;font-weight:700;">Card Statement Descriptor</td><td style="padding:7px 10px;border:1px solid #CBD5E1;"><strong>CHECKMYTOY.COM</strong></td></tr>
           <tr><td style="padding:7px 10px;border:1px solid #CBD5E1;background:#F8FAFC;font-weight:700;">Checkout Reference</td><td style="padding:7px 10px;border:1px solid #CBD5E1;font-family:monospace;font-size:12px;">${escapeHtml(details.sessionId)}</td></tr>
           <tr><td style="padding:7px 10px;border:1px solid #CBD5E1;background:#F8FAFC;font-weight:700;">Confirmed (UTC)</td><td style="padding:7px 10px;border:1px solid #CBD5E1;">${escapeHtml(details.paidAtUtc)}</td></tr>
@@ -180,7 +180,7 @@ async function sendResendReceiptEmail(env, details) {
         from: fromEmail,
         to: [details.customerEmail],
         reply_to: replyToEmail,
-        subject: `CheckMyToy Receipt: Form CMT-BOS-50 ($${details.amountFormatted} USD) — VIN ${details.vin}`,
+        subject: `CheckMyToy Receipt: Form CMT-BOS-50 ($${details.amountFormatted}) — VIN ${details.vin}`,
         html: receiptHtml,
       }),
     });
