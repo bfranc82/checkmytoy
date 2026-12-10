@@ -718,6 +718,36 @@ body.bos-paid-unlocked .bos-preview-watermark {
  gap: 0.25rem;
 }
 
+/* Dedicated Support Chat Tab Button in Top Header & Mobile Quick-Nav */
+.btn-chat-nav {
+ display: inline-flex;
+ align-items: center;
+ gap: 0.35rem;
+ white-space: nowrap !important;
+ flex-shrink: 0 !important;
+ padding: 0.38rem 0.72rem;
+ margin: 0;
+ border-radius: 0.625rem;
+ background: #F0F9FF;
+ border: 1px solid #7DD3FC;
+ color: #0369A1;
+ font-weight: 700;
+ line-height: 1.2;
+ cursor: pointer;
+ transition: all 0.2s ease;
+}
+.btn-chat-nav:hover {
+ background: #E0F2FE;
+ border-color: #0284C7;
+ color: #0C4A6E;
+ transform: translateY(-1px);
+}
+.btn-chat-nav--sm {
+ padding: 0.22rem 0.52rem;
+ border-radius: 0.5rem;
+ gap: 0.25rem;
+}
+
 /* Native Zero-Cookie Support Chat Assistant Widget (Direct-Send Resend + Mailto Fallback) */
 .cmt-chat-root {
  position: fixed;
@@ -1443,6 +1473,9 @@ body.bos-paid-unlocked .bos-preview-watermark {
  </button>
  <a href="#about" class="cmt-nav-item hover:text-sky-600 transition-colors">About</a>
  <a href="#faq" class="cmt-nav-item hover:text-sky-600 transition-colors">FAQ</a>
+ <button type="button" onclick="openSupportChat()" class="btn-chat-nav" aria-label="Open Support Chat">
+ <span class="cmt-chat-dot" aria-hidden="true"></span><span>Chat</span>
+ </button>
  <button type="button" onclick="openTermsModal()" class="cmt-nav-item hover:text-sky-600 transition-colors">Legal &amp; Terms</button>
  </nav>
 
@@ -1463,6 +1496,8 @@ body.bos-paid-unlocked .bos-preview-watermark {
  <button type="button" onclick="openBillOfSaleModal()" class="btn-bos-nav btn-bos-nav--sm"><svg class="w-3.5 h-3.5 text-amber-600 shrink-0 inline-block" fill="none" stroke="currentColor" stroke-width="2.2" viewBox="0 0 24 24" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" d="M9 12h6m-6 4h6m2 5H7a2 2 0 01-2-2V5a2 2 0 012-2h5.586a1 1 0 01.707.293l5.414 5.414a1 1 0 01.293.707V19a2 2 0 01-2 2z"/></svg><span>Bill of Sale</span></button>
  <span class="text-slate-300">•</span>
  <a href="#about" class="cmt-nav-item hover:text-sky-600">About</a>
+ <span class="text-slate-300">•</span>
+ <button type="button" onclick="openSupportChat()" class="btn-chat-nav btn-chat-nav--sm" aria-label="Open Support Chat"><span class="cmt-chat-dot" aria-hidden="true"></span><span>Chat</span></button>
  <span class="text-slate-300">•</span>
  <button type="button" onclick="openTermsModal()" class="cmt-nav-item hover:text-sky-600">Legal</button>
  </div>
