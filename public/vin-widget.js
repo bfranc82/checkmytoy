@@ -1,8 +1,7 @@
 // ============================================================================
-// CHECKMYTOY LLC — SHARED LIVE 17-DIGIT POWERSPORTS VIN PRE-CHECK WIDGET
-// Powers all static SEO landing pages (/motorcycle-vin-lookup, /atv-vin-lookup,
-// /dirt-bike-stolen-check, /is-this-vin-legit, /buying-without-title)
-// Version: v38 rev15 (December 13, 2026) — Exact index.html Parity
+// CHECKMYTOY LLC — SHARED 17-DIGIT POWERSPORTS VIN PRE-CHECK ENGINE (v38 rev16)
+// Exact parity with public/index.html (NHTSA + CPSC + 77-Brand WMI/PIN +
+// 49 CFR § 565 Check Digit + VinAudit /go.php + $6.99 Stripe Form CMT-BOS-50)
 // ============================================================================
 (function() {
   "use strict";
@@ -14,8 +13,15 @@
   const CLICKWRAP_VERSION_HASH = "2026-12-09";
   const GPC_ACTIVE = Boolean(navigator.globalPrivacyControl === true);
 
-  let currentIdentifier = "";
-  let lastDecodedVehicle = { year: "", make: "", model: "", type: "", engine: "", origin: "", vin: "" };
+  let currentIdentifier = "JY4AJ09YXMC005123";
+  let currentDecodedTitle = "2021 YAMAHA YFZ450R";
+  let currentDecodedYear = "2021";
+  let currentDecodedMake = "YAMAHA";
+  let currentDecodedModelClean = "YFZ450R";
+  let currentDecodedModel = "YFZ450R ATV / 4x4 & Sport Quad";
+  let currentDecodedEngine = "449cc 1-Cyl 4-Stroke DOHC EFI";
+  let currentDecodedOrigin = "JAPAN";
+  let hasUserScannedVin = false;
 
   const DEMO_VIN_FALLBACKS = {
  "JY4AJ09YXMC005123": { year: "2021", make: "YAMAHA", model: "YFZ450R", type: "ATV / Quad", engine: "449cc 1-Cyl 4-Stroke DOHC EFI", origin: "JAPAN" },
@@ -341,7 +347,359 @@
  }
  }
 
-  async function fetchNhtsaVinAndRecalls(vin) {
+  function buildVinAuditAffiliateUrl(vin) {
+ const cleanVin = (vin || currentIdentifier || "").trim().toUpperCase().replace(/[^A-HJ-NPR-Z0-9]/g, "");
+ const url = new URL("https://www.vinaudit.com/go.php");
+ url.searchParams.set("r", VINAUDIT_AFFILIATE_TOKEN);
+ if (cleanVin.length === 17) {
+ url.searchParams.set("vin", cleanVin);
+ }
+ return url.toString();
+ }
+
+ function inferBosCategoryIndex(typeOrModelStr) {
+ const s = (typeOrModelStr || "").toUpperCase();
+ if (s.includes("STREET") || s.includes("CRUISER") || s.includes("SPORTBIKE") || s.includes("HARLEY") || (s.includes("MOTORCYCLE") && !s.includes("DIRT") && !s.includes("DUAL"))) {
+ return 3;
+ }
+ if (s.includes("DIRT") || s.includes("MOTOCROSS") || s.includes("ENDURO") || s.includes("DUAL-SPORT") || s.includes("YZ") || s.includes("CRF") || s.includes("DR-Z") || s.includes("KX")) {
+ return 2;
+ }
+ if (s.includes("UTV") || s.includes("RZR") || s.includes("SIDE") || s.includes("MAVERICK") || s.includes("RANGER") || s.includes("DEFENDER") || s.includes("PIONEER")) {
+ return 1;
+ }
+ return 0;
+ }
+
+  function renderCheckDigitAndRecalls(vin, recalls, checkDigitObj, recallMetaObj) {
+ const checkEl = document.getElementById('resCheckDigit');
+ const checkNoteEl = document.getElementById('resCheckDigitNote');
+ const cd = checkDigitObj || evaluateCheckDigitStandard(vin);
+
+ if (checkEl) {
+ checkEl.textContent = cd.label;
+ if (cd.status === "valid") {
+ checkEl.className = "text-emerald-700 font-bold text-xs sm:text-sm mt-0.5 block";
+ } else if (cd.status === "euro_or_pin_exempt") {
+ checkEl.className = "text-sky-700 font-bold text-xs sm:text-sm mt-0.5 block";
+ } else {
+ checkEl.className = "text-amber-700 font-bold text-xs sm:text-sm mt-0.5 block";
+ }
+ }
+
+ if (checkNoteEl) {
+ if (cd.status === "euro_or_pin_exempt") {
+ checkNoteEl.innerHTML = "<strong>European &amp; Off-Road VIN Note:</strong> European dirt bikes (e.g., KTM, Husqvarna, Beta, Sherco, GasGas, TM) and off-road utility vehicles (e.g., Gator / RTV) often use a different 9th-character format than U.S. street vehicles. Always match the physical steering-neck or frame stamp directly to the seller&rsquo;s title or paperwork.";
+ checkNoteEl.className = "mb-3 rounded-xl bg-sky-50 border border-sky-200 px-3.5 py-2.5 text-xs text-sky-950 leading-relaxed";
+ } else if (cd.status === "alert") {
+ checkNoteEl.innerHTML = "<strong>VIN Format Alert:</strong> This 17-character number did not pass the standard North American VIN format check. Double-check for a mistyped character (<code>8</code> vs <code>B</code>, <code>0</code> vs <code>D</code>) and physically inspect the frame stamp for grinding or tampering before paying cash.";
+ checkNoteEl.className = "mb-3 rounded-xl bg-amber-50 border border-amber-300 px-3.5 py-2.5 text-xs text-amber-950 leading-relaxed";
+ } else {
+ checkNoteEl.classList.add('hidden');
+ }
+ }
+
+ const engEl = document.getElementById('resEngineSpec');
+ if (engEl) {
+ engEl.textContent = currentDecodedEngine || "Factory Spec Verified";
+ }
+
+ const recBadge = document.getElementById('resRecallsBadge');
+ const recList = document.getElementById('resRecallsList');
+ const meta = recallMetaObj || {};
+ if (recList) recList.innerHTML = "";
+
+ if (meta.loading === true) {
+ if (recBadge) {
+ recBadge.textContent = "Checking CPSC & NHTSA...";
+ recBadge.className = "text-sky-700 font-bold text-xs sm:text-sm mt-0.5 block";
+ }
+ if (recList) recList.classList.add('hidden');
+ return;
+ }
+
+ const isOffRoad = meta.jurisdiction === "CPSC+NHTSA" || (meta.offRoadCategory && meta.offRoadCategory !== "STREET_MOTORCYCLE");
+ const cpscLink = meta.cpscSearchUrl || "https://www.cpsc.gov/Recalls";
+ const nhtsaLink = meta.nhtsaSearchUrl || ("https://www.nhtsa.gov/recalls?vin=" + encodeURIComponent(vin));
+
+ if (Array.isArray(recalls) && recalls.length > 0) {
+ const hasCpsc = recalls.some(function(r) { return r.agency === "CPSC"; });
+ const scopeNote = meta.cpscMatchScope === "make_offroad_recent" ? " (Brand/Year Alert)" : " (Model Alert)";
+ if (recBadge) {
+ recBadge.textContent = recalls.length + (hasCpsc ? " CPSC/NHTSA Recall(s)" : " NHTSA Recall(s)") + scopeNote;
+ recBadge.className = "text-amber-700 font-bold text-xs sm:text-sm mt-0.5 block";
+ }
+ if (recList) {
+ recalls.slice(0, 4).forEach(function(r) {
+ const d = document.createElement('div');
+ d.className = "rounded-xl bg-amber-50 border border-amber-200 p-3 text-xs text-amber-950 leading-relaxed";
+ const agencyPill = r.agency === "CPSC"
+ ? '<span class="inline-block font-mono text-[10px] font-extrabold uppercase bg-amber-200 text-amber-950 px-1.5 py-0.5 rounded mr-1.5">CPSC Off-Road</span>'
+ : '<span class="inline-block font-mono text-[10px] font-extrabold uppercase bg-sky-200 text-sky-950 px-1.5 py-0.5 rounded mr-1.5">NHTSA Highway</span>';
+ const codeTxt = escapeHtmlSafe(r.NHTSACampaignNumber || "Safety Recall");
+ const compTxt = escapeHtmlSafe(r.Component || "Safety Campaign");
+ const sumRaw = String(r.Summary || r.Title || "");
+ const sumTxt = escapeHtmlSafe(sumRaw.length > 260 ? sumRaw.slice(0, 257) + "..." : sumRaw);
+ const remTxt = r.Remedy ? (' <span class="block mt-1 text-[11px] text-slate-700"><strong>Remedy:</strong> ' + escapeHtmlSafe(String(r.Remedy).slice(0, 180)) + '</span>') : "";
+ const safeUrl = /^https?:\/\//i.test(String(r.URL || "")) ? escapeHtmlSafe(r.URL) : "https://www.cpsc.gov/Recalls";
+ const creditTxt = escapeHtmlSafe(r.SourceCredit || (r.agency === "CPSC" ? "Source: U.S. CPSC (SaferProducts.gov)" : "Source: NHTSA Safety Recalls"));
+ d.innerHTML = agencyPill + "<strong>" + codeTxt + " (" + compTxt + "):</strong> " + sumTxt + remTxt +
+ '<div class="mt-1.5 pt-1 border-t border-amber-200/70 flex flex-wrap items-center justify-between gap-2 text-[10px] text-slate-600">' +
+ '<span>' + creditTxt + ' &bull; Confirm unit repair status w/ dealer</span>' +
+ '<a href="' + safeUrl + '" target="_blank" rel="noopener noreferrer" class="text-sky-700 font-bold underline hover:text-sky-900">Official Recall Notice &rarr;</a>' +
+ '</div>';
+ recList.appendChild(d);
+ });
+ recList.classList.remove('hidden');
+ }
+ } else {
+ if (recBadge) {
+ recBadge.textContent = isOffRoad ? "0 CPSC / NHTSA Model Recalls" : "0 Open NHTSA Recalls Listed";
+ recBadge.className = "text-emerald-700 font-bold text-xs sm:text-sm mt-0.5 block";
+ }
+ if (recList) {
+ const infoDiv = document.createElement('div');
+ infoDiv.className = "rounded-xl bg-white border border-slate-200 px-3.5 py-2 text-[11px] text-slate-600 flex flex-wrap items-center justify-between gap-2";
+ infoDiv.innerHTML = '<span><strong>Federal Recall Check:</strong> No open safety recalls found in ' +
+ (isOffRoad ? 'federal CPSC or NHTSA records' : 'federal NHTSA records') +
+ '. Always confirm recall repairs directly with a dealer:</span>' +
+ '<span class="inline-flex items-center gap-2.5 font-bold">' +
+ (isOffRoad ? '<a href="' + escapeHtmlSafe(cpscLink) + '" target="_blank" rel="noopener noreferrer" class="text-sky-700 underline hover:text-sky-900">CPSC Off-Road Search &rarr;</a>' : '') +
+ '<a href="' + escapeHtmlSafe(nhtsaLink) + '" target="_blank" rel="noopener noreferrer" class="text-sky-700 underline hover:text-sky-900">NHTSA VIN Lookup &rarr;</a>' +
+ '</span>';
+ recList.appendChild(infoDiv);
+ recList.classList.remove('hidden');
+ }
+ }
+ }
+
+  function saveBosDraftForHomepage() {
+    const cleanId = (currentIdentifier || "").trim().toUpperCase().replace(/[^A-HJ-NPR-Z0-9]/g, "");
+    if (cleanId.length !== 17) return;
+    const catIdx = inferBosCategoryIndex(currentDecodedModel || currentDecodedModelClean || "");
+    const yr = parseInt(currentDecodedYear, 10);
+    const isNonExemptStreetBike = (catIdx === 3) && (isNaN(yr) || yr >= 2011);
+    const defaultHours = isNonExemptStreetBike ? "" : (catIdx === 3 ? "Exempt — 2010 or Older" : "Exempt — Off-Road");
+    const defaultOdoIdx = isNonExemptStreetBike ? 1 : (catIdx === 3 ? 2 : 0);
+    const rawDocIdx = (document.body && document.body.dataset && document.body.dataset.defaultDocIdx)
+      ? Number(document.body.dataset.defaultDocIdx)
+      : 0;
+
+    const draft = {
+      id: cleanId,
+      vin: cleanId,
+      categoryIndex: catIdx,
+      year: currentDecodedYear || "",
+      make: currentDecodedMake || "",
+      model: currentDecodedModelClean || currentDecodedModel || "",
+      hours: defaultHours,
+      odoStatusIndex: defaultOdoIdx,
+      docTypeIndex: isNaN(rawDocIdx) ? 0 : rawDocIdx
+    };
+    try {
+      const serialized = JSON.stringify(draft);
+      localStorage.setItem(BOS_DRAFT_STORAGE_KEY, serialized);
+      sessionStorage.setItem(BOS_DRAFT_STORAGE_KEY, serialized);
+    } catch (e) {}
+  }
+
+  function updateResultActionsForVin() {
+    const targetUrl = buildVinAuditAffiliateUrl(currentIdentifier);
+    const checkoutLink = document.getElementById("checkoutBtn");
+    if (checkoutLink) checkoutLink.href = targetUrl;
+    const badgeLink = document.getElementById("vinauditCardBadgeLink");
+    if (badgeLink) badgeLink.href = targetUrl;
+    const bumpPreview = document.getElementById("bosBumpAssetPreview");
+    if (bumpPreview) {
+      bumpPreview.textContent = currentDecodedTitle + " (" + currentIdentifier + ")";
+    }
+    const previewLink = document.getElementById("bosPreviewCustomizeLink");
+    if (previewLink) {
+      previewLink.href = "/?open_bos=1&vin=" + encodeURIComponent(currentIdentifier);
+    }
+    saveBosDraftForHomepage();
+  }
+
+  function requireInlineClickwrapAssent() {
+    const termsChecked = document.getElementById("termsCheck");
+    const inlineErr = document.getElementById("inlineStripeErrorMsg");
+    const label = document.getElementById("inlineClickwrapLabel");
+    if (termsChecked && !termsChecked.checked) {
+      if (inlineErr) {
+        inlineErr.textContent = "Please check the 18+ consent box directly above before continuing.";
+        inlineErr.classList.remove("hidden");
+      }
+      if (label) {
+        label.classList.add("border-red-500", "bg-red-50/40");
+        label.scrollIntoView({ behavior: "smooth", block: "nearest" });
+      }
+      return false;
+    }
+    if (inlineErr) inlineErr.classList.add("hidden");
+    if (label) label.classList.remove("border-red-500", "bg-red-50/40");
+    return true;
+  }
+
+  function handleVinAuditRedirect(e) {
+    if (!requireInlineClickwrapAssent()) {
+      if (e) e.preventDefault();
+      return false;
+    }
+    const targetUrl = buildVinAuditAffiliateUrl(currentIdentifier);
+    const checkoutLink = document.getElementById("checkoutBtn");
+    if (checkoutLink) checkoutLink.href = targetUrl;
+    const badgeLink = document.getElementById("vinauditCardBadgeLink");
+    if (badgeLink) badgeLink.href = targetUrl;
+    return true;
+  }
+
+  async function handleStandaloneBosCheckout(e) {
+    if (e) e.preventDefault();
+    const inlineErr = document.getElementById("inlineStripeErrorMsg");
+    if (inlineErr) inlineErr.classList.add("hidden");
+    if (!requireInlineClickwrapAssent()) return false;
+
+    const bosVin = (currentIdentifier || "").trim().toUpperCase().replace(/[^A-HJ-NPR-Z0-9]/g, "");
+    if (bosVin.length !== 17) {
+      if (inlineErr) {
+        inlineErr.textContent = "Please run a valid 17-digit powersports VIN above before unlocking your Bill of Sale.";
+        inlineErr.classList.remove("hidden");
+      }
+      return false;
+    }
+
+    saveBosDraftForHomepage();
+    const directBtn = document.getElementById("bosStripeDirectBtn");
+    const origDirect = directBtn ? directBtn.textContent : "";
+    if (directBtn) {
+      directBtn.disabled = true;
+      directBtn.textContent = "Connecting to Stripe...";
+    }
+
+    try {
+      const res = await fetch(STRIPE_CHECKOUT_API_ENDPOINT, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          vin: bosVin,
+          clickwrapAccepted: true,
+          clickwrapVersion: CLICKWRAP_VERSION_HASH,
+          gpcSignal: GPC_ACTIVE,
+          identifier: bosVin,
+          asset_type: "VIN",
+          product: "cmt_bos_50",
+          form_code: "CMT-BOS-50",
+          package_tier: "standalone_bill_of_sale",
+          include_bill_of_sale: true,
+          amount_cents: BOS_STANDALONE_CENTS
+        })
+      });
+      const session = await res.json().catch(function() { return {}; });
+      if (res.ok && session && session.url) {
+        window.location.href = session.url;
+        return false;
+      }
+      throw new Error((session && session.error) ? session.error : "Checkout is temporarily unavailable. Please try again shortly or email support@checkmytoy.com.");
+    } catch (err) {
+      if (directBtn) {
+        directBtn.disabled = false;
+        directBtn.textContent = origDirect;
+      }
+      if (inlineErr) {
+        inlineErr.textContent = (err && err.message) ? err.message : "Unable to start $6.99 Stripe Checkout session. Please try again or contact support@checkmytoy.com.";
+        inlineErr.classList.remove("hidden");
+      }
+      return false;
+    }
+  }
+
+  function updateCharCount(val) {
+    const inputEl = document.getElementById("vinInput");
+    const clean = (val || "").toUpperCase().replace(/[^A-Z0-9]/g, "").slice(0, 17);
+    if (inputEl && inputEl.value !== clean) {
+      inputEl.value = clean;
+    }
+    const counter = document.getElementById("charCounter");
+    const clearBtn = document.getElementById("clearBtn");
+    if (clearBtn) {
+      if (clean.length > 0) clearBtn.classList.remove("hidden");
+      else clearBtn.classList.add("hidden");
+    }
+    if (!counter) return;
+    if (/[IOQ]/.test(clean)) {
+      counter.textContent = "Contains I, O, or Q (Invalid)";
+      counter.className = "font-mono text-xs font-bold text-red-700 bg-red-50 px-2.5 py-1 rounded-md border border-red-200";
+    } else if (clean.length === 17) {
+      const cdStatus = evaluateCheckDigitStandard(clean);
+      if (cdStatus.status === "valid") {
+        counter.textContent = "17 / 17 Valid Format ✓";
+        counter.className = "font-mono text-xs font-bold text-emerald-700 bg-emerald-50 px-2.5 py-1 rounded-md border border-emerald-200";
+      } else if (cdStatus.status === "euro_or_pin_exempt") {
+        counter.textContent = "17 / 17 Euro / Off-Road";
+        counter.className = "font-mono text-xs font-bold text-sky-700 bg-sky-50 px-2.5 py-1 rounded-md border border-sky-200";
+      } else {
+        counter.textContent = "17 / 17 (Format Alert)";
+        counter.className = "font-mono text-xs font-bold text-amber-700 bg-amber-50 px-2.5 py-1 rounded-md border border-amber-200";
+      }
+    } else {
+      counter.textContent = clean.length + " / 17 chars";
+      counter.className = "font-mono text-xs font-semibold text-slate-400 bg-slate-50 px-2.5 py-1 rounded-md border border-slate-200";
+    }
+  }
+
+  function clearInput() {
+    const input = document.getElementById("vinInput");
+    if (input) {
+      input.value = "";
+      updateCharCount("");
+      input.focus();
+    }
+    const eb = document.getElementById("errorBox");
+    const rb = document.getElementById("resultBox");
+    if (eb) eb.classList.add("hidden");
+    if (rb) rb.classList.add("hidden");
+  }
+
+  function loadSample(val) {
+    const input = document.getElementById("vinInput");
+    if (input) input.value = val;
+    updateCharCount(val);
+    const form = document.getElementById("preCheckForm");
+    if (form) form.dispatchEvent(new Event("submit"));
+  }
+
+  function toggleCheckout() {
+    const checked = document.getElementById("termsCheck") && document.getElementById("termsCheck").checked;
+    const inlineErr = document.getElementById("inlineStripeErrorMsg");
+    const label = document.getElementById("inlineClickwrapLabel");
+    if (checked) {
+      if (inlineErr) inlineErr.classList.add("hidden");
+      if (label) label.classList.remove("border-red-500", "bg-red-50/40");
+    }
+  }
+
+  function openBillOfSaleOnHome() {
+    if (hasUserScannedVin && currentIdentifier && currentIdentifier.length === 17) {
+      saveBosDraftForHomepage();
+      window.location.href = "/?open_bos=1&vin=" + encodeURIComponent(currentIdentifier);
+    } else {
+      window.location.href = "/?open_bos=1";
+    }
+  }
+
+  window.updateCharCount = updateCharCount;
+  window.clearInput = clearInput;
+  window.loadSample = loadSample;
+  window.toggleCheckout = toggleCheckout;
+  window.handleVinAuditRedirect = handleVinAuditRedirect;
+  window.handleStandaloneBosCheckout = handleStandaloneBosCheckout;
+  window.openBillOfSaleOnHome = openBillOfSaleOnHome;
+
+  function bootSeoWidget() {
+    const yrEl = document.getElementById("currentYear");
+    if (yrEl) yrEl.textContent = String(new Date().getFullYear());
+
+    async function fetchNhtsaVinAndRecalls(vin) {
  // 1. Primary: Cloudflare Pages Edge Function (/api/decode-vin) with Upstash cache + NHTSA + CPSC + 77-WMI fallback
  try {
  const edgeRes = await fetch('/api/decode-vin?vin=' + encodeURIComponent(vin));
@@ -481,459 +839,137 @@
  };
  }
 
-  function computeExpectedCheckDigit(vin) {
-    if (!vin || vin.length !== 17) return "?";
-    const translit = {
-      A: 1, B: 2, C: 3, D: 4, E: 5, F: 6, G: 7, H: 8,
-      J: 1, K: 2, L: 3, M: 4, N: 5, P: 7, R: 9,
-      S: 2, T: 3, U: 4, V: 5, W: 6, X: 7, Y: 8, Z: 9,
-      "0": 0, "1": 1, "2": 2, "3": 3, "4": 4, "5": 5, "6": 6, "7": 7, "8": 8, "9": 9
-    };
-    const weights = [8, 7, 6, 5, 4, 3, 2, 10, 0, 9, 8, 7, 6, 5, 4, 3, 2];
-    let sum = 0;
-    for (let i = 0; i < 17; i++) {
-      const val = translit[vin[i]];
-      if (val === undefined) return "?";
-      sum += val * weights[i];
-    }
-    const rem = sum % 11;
-    return rem === 10 ? "X" : String(rem);
-  }
+ document.getElementById('preCheckForm').addEventListener('submit', async function(e) {
+ e.preventDefault();
+ const inputVal = document.getElementById('vinInput').value.trim().toUpperCase().replace(/[^A-Z0-9]/g, '');
+ const errorBox = document.getElementById('errorBox');
+ const errorText = document.getElementById('errorText');
+ const resultBox = document.getElementById('resultBox');
+ const submitBtn = document.getElementById('submitBtn');
+ const submitBtnText = document.getElementById('submitBtnText');
 
-  function buildVinAuditAffiliateUrl(vin) {
-    const cleanVin = (vin || currentIdentifier || "").trim().toUpperCase().replace(/[^A-HJ-NPR-Z0-9]/g, "");
-    const url = new URL("https://www.vinaudit.com/go.php");
-    url.searchParams.set("r", VINAUDIT_AFFILIATE_TOKEN);
-    if (cleanVin.length === 17) {
-      url.searchParams.set("vin", cleanVin);
-    }
-    return url.toString();
-  }
+ errorBox.classList.add('hidden');
+ resultBox.classList.add('hidden');
+ document.getElementById('resTimestamp').textContent = "SCAN ID #" + Math.floor(100000 + Math.random() * 900000) + " • " + new Date().toLocaleTimeString([], {hour: '2-digit', minute:'2-digit'});
 
-  function inferBosCategoryIndex(typeOrModelStr) {
-    const s = (typeOrModelStr || "").toUpperCase();
-    if (s.includes("STREET") || s.includes("CRUISER") || s.includes("SPORTBIKE") || s.includes("SCOOTER") || s.includes("HARLEY") || (s.includes("MOTORCYCLE") && !s.includes("DIRT") && !s.includes("DUAL"))) {
-      return 3;
-    }
-    if (s.includes("DIRT") || s.includes("MOTOCROSS") || s.includes("ENDURO") || s.includes("DUAL-SPORT") || s.includes("YZ") || s.includes("CRF") || s.includes("DR-Z") || s.includes("KX")) {
-      return 2;
-    }
-    if (s.includes("UTV") || s.includes("RZR") || s.includes("SIDE") || s.includes("MAVERICK") || s.includes("RANGER") || s.includes("DEFENDER") || s.includes("PIONEER")) {
-      return 1;
-    }
-    return 0;
-  }
+ if (/[IOQ]/.test(inputVal)) {
+ errorText.textContent = "Standard 17-digit VINs never use the letters I, O, or Q to avoid confusion with the numbers 1 and 0. Try replacing 'O' with '0' or 'I' with '1'.";
+ errorBox.classList.remove('hidden');
+ return;
+ }
 
-  function saveDraftForHomepageBos() {
-    if (!currentIdentifier || currentIdentifier.length !== 17) return;
-    const catIdx = inferBosCategoryIndex((lastDecodedVehicle.type || "") + " " + (lastDecodedVehicle.model || ""));
-    const yr = parseInt(lastDecodedVehicle.year, 10);
-    const isNonExemptStreetBike = (catIdx === 3) && (isNaN(yr) || yr >= 2011);
-    const defaultHours = isNonExemptStreetBike ? "" : (catIdx === 3 ? "Exempt — 2010 or Older" : "Exempt — Off-Road");
-    const defaultOdoIdx = isNonExemptStreetBike ? 1 : (catIdx === 3 ? 2 : 0);
-    const rawDocIdx = (document.body && document.body.dataset && document.body.dataset.defaultDocIdx) ? Number(document.body.dataset.defaultDocIdx) : 0;
+ if (inputVal.length === 17) {
+ hasUserScannedVin = true;
+ if (DEMO_VIN_FALLBACKS[inputVal]) {
+ const fb = DEMO_VIN_FALLBACKS[inputVal];
+ const demoWmi = lookupPowersportsWmi(inputVal);
+ const demoCat = classifyOffRoadCategoryClient(fb.make, fb.model, fb.type, demoWmi);
+ const demoCd = evaluateCheckDigitStandard(inputVal, demoWmi);
+ currentIdentifier = inputVal;
+ currentDecodedYear = fb.year;
+ currentDecodedMake = fb.make;
+ currentDecodedModelClean = fb.model;
+ currentDecodedModel = fb.model + " " + fb.type;
+ currentDecodedEngine = fb.engine || "Factory Spec Verified";
+ currentDecodedOrigin = fb.origin;
+ currentDecodedTitle = fb.year + " " + fb.make + " " + fb.model;
+ document.getElementById('resTitle').textContent = currentDecodedTitle;
+ document.getElementById('resSubtitle').textContent = fb.type + " • Manufacturer: " + fb.make + " • Assembly Origin: " + fb.origin;
+ document.getElementById('resId').textContent = inputVal;
+ renderCheckDigitAndRecalls(inputVal, [], demoCd, { loading: true, offRoadCategory: demoCat });
+ updateResultActionsForVin();
+ resultBox.classList.remove('hidden');
+ resultBox.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
 
-    const draft = {
-      id: currentIdentifier,
-      vin: currentIdentifier,
-      categoryIndex: catIdx,
-      year: lastDecodedVehicle.year || "",
-      make: lastDecodedVehicle.make || "",
-      model: lastDecodedVehicle.model || "",
-      hours: defaultHours,
-      odoStatusIndex: defaultOdoIdx,
-      docTypeIndex: isNaN(rawDocIdx) ? 0 : rawDocIdx
-    };
-    try {
-      const serialized = JSON.stringify(draft);
-      localStorage.setItem(BOS_DRAFT_STORAGE_KEY, serialized);
-      sessionStorage.setItem(BOS_DRAFT_STORAGE_KEY, serialized);
-    } catch (e) {}
-  }
+ // Non-blocking live CPSC + NHTSA recall hydration for demo vehicle
+ fetchNhtsaVinAndRecalls(inputVal).then(function(liveData) {
+ if (currentIdentifier !== inputVal) return;
+ renderCheckDigitAndRecalls(
+ inputVal,
+ (liveData && liveData.recalls) || [],
+ (liveData && liveData.checkDigit) || demoCd,
+ (liveData && liveData.recallMeta) || { offRoadCategory: demoCat }
+ );
+ }).catch(function() {
+ if (currentIdentifier !== inputVal) return;
+ renderCheckDigitAndRecalls(inputVal, [], demoCd, { offRoadCategory: demoCat });
+ });
+ return;
+ }
 
-  function updateCharCount(val) {
-    const inputEl = document.getElementById("vinInput");
-    const clearBtn = document.getElementById("clearVinBtn");
-    const counter = document.getElementById("charCountBadge");
-    const ioqNotice = document.getElementById("vinIoqNotice");
-    const raw = String(val || "");
-    const hadForbidden = /[ioqIOQ]/.test(raw);
-    const clean = raw.toUpperCase().replace(/[^A-HJ-NPR-Z0-9]/g, "").slice(0, 17);
-    if (inputEl && inputEl.value !== clean) inputEl.value = clean;
-    if (clearBtn) clearBtn.classList.toggle("hidden", clean.length === 0);
-    if (ioqNotice) {
-      if (hadForbidden) {
-        ioqNotice.classList.remove("hidden");
-      } else if (clean.length === 0 || clean.length === 17) {
-        ioqNotice.classList.add("hidden");
-      }
-    }
-    if (counter) {
-      counter.textContent = clean.length + " / 17 chars";
-      counter.className = "text-xs font-mono font-bold " + (clean.length === 17 ? "text-emerald-600" : "text-slate-400");
-    }
-  }
+ submitBtnText.textContent = "Scanning NHTSA & CPSC...";
+ submitBtn.disabled = true;
+ try {
+ const decoded = await fetchNhtsaVinAndRecalls(inputVal);
+ const v = decoded.vehicle || {};
+ const recalls = decoded.recalls || [];
+ submitBtnText.textContent = "Free Pre-Check";
+ submitBtn.disabled = false;
 
-  function setError(msg) {
-    const errorBox = document.getElementById("errorBox");
-    const errorText = document.getElementById("errorText");
-    if (!errorBox || !errorText) return;
-    if (!msg) {
-      errorBox.classList.add("hidden");
-      errorText.textContent = "";
-      return;
-    }
-    errorText.textContent = msg;
-    errorBox.classList.remove("hidden");
-  }
+ const formattedTitle = ((v.ModelYear || '') + ' ' + (v.Make || '') + ' ' + (v.Model || '')).trim();
+ const mfgLabel = v.Manufacturer || v.Make || 'Verified Powersports Manufacturer';
+ const sourceBadge = decoded.decodeSource === "powersports_wmi_fallback"
+ ? "Off-Road Brand Verified"
+ : (decoded.decodeSource === "iso_pin_fallback" ? "17-Digit Off-Road Format — Inspect Stamp" : "Federal NHTSA Verified");
 
-  function requireClickwrap() {
-    const cb = document.getElementById("legalConsentCheck");
-    const err = document.getElementById("consentErrorMsg");
-    if (cb && !cb.checked) {
-      if (err) err.classList.remove("hidden");
-      cb.focus();
-      return false;
-    }
-    if (err) err.classList.add("hidden");
-    return true;
-  }
+ document.getElementById('resTitle').textContent = formattedTitle || ("Verified 17-Digit VIN • " + inputVal);
+ document.getElementById('resSubtitle').textContent = (v.VehicleType || 'Powersports Vehicle') + " • Manufacturer: " + mfgLabel + " • Origin: " + (v.PlantCountry || 'Verified') + " (" + sourceBadge + ")";
+ currentIdentifier = inputVal;
+ currentDecodedYear = (v.ModelYear && v.ModelYear !== "Verified") ? v.ModelYear : (decodeVinModelYear(inputVal) || "");
+ currentDecodedMake = (v.Make && !/^OFF-ROAD \/ SPECIALTY/.test(v.Make)) ? v.Make : (v.Manufacturer || "");
+ currentDecodedModelClean = (v.Model && !/17-Digit Off-Road/.test(v.Model)) ? v.Model.trim() : "";
+ currentDecodedModel = ((v.Model || '') + ' ' + (v.VehicleType || 'Powersports Vehicle')).trim();
+ currentDecodedEngine = ((v.DisplacementCC ? Math.round(Number(v.DisplacementCC)) + 'cc ' : '') + (v.EngineCylinders ? v.EngineCylinders + '-Cyl ' : '') + (v.FuelTypePrimary || '')).trim() ||
+ (decoded.decodeSource === "nhtsa_vpic" ? "See Factory Frame Plate" : "Off-Road Factory Spec");
+ currentDecodedOrigin = (v.PlantCountry || v.PlantCity || "Verified Plant").toUpperCase();
+ currentDecodedTitle = formattedTitle || ("17-Digit Powersports VIN • " + inputVal);
+ document.getElementById('resId').textContent = inputVal;
+ renderCheckDigitAndRecalls(inputVal, recalls, decoded.checkDigit, decoded.recallMeta);
+ updateResultActionsForVin();
+ resultBox.classList.remove('hidden');
+ resultBox.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+ } catch (err) {
+ submitBtnText.textContent = "Free Pre-Check";
+ submitBtn.disabled = false;
+ const wmiFb = lookupPowersportsWmi(inputVal);
+ const yrFb = decodeVinModelYear(inputVal) || "Verified";
+ const makeFb = wmiFb ? wmiFb.make : ("WMI " + inputVal.slice(0, 3));
+ const modelFb = wmiFb ? wmiFb.cat.replace("_", " ") : "Powersports Vehicle";
+ const originFb = (wmiFb && wmiFb.country) || decodeWmiCountry(inputVal);
+ currentIdentifier = inputVal;
+ currentDecodedYear = yrFb !== "Verified" ? yrFb : "";
+ currentDecodedMake = wmiFb ? wmiFb.make : "";
+ currentDecodedModelClean = "";
+ currentDecodedModel = modelFb;
+ currentDecodedEngine = "Off-Road Frame Spec";
+ currentDecodedTitle = (yrFb + " " + makeFb + " " + modelFb).trim();
+ document.getElementById('resTitle').textContent = currentDecodedTitle;
+ document.getElementById('resSubtitle').textContent = modelFb + " • Origin: " + originFb;
+ document.getElementById('resId').textContent = inputVal;
+ renderCheckDigitAndRecalls(inputVal, [], evaluateCheckDigitStandard(inputVal, wmiFb), {
+ offRoadCategory: (wmiFb && wmiFb.cat) || "POWERSPORTS"
+ });
+ updateResultActionsForVin();
+ resultBox.classList.remove('hidden');
+ resultBox.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+ }
+ return;
+ }
 
-  function renderCheckDigitAndRecalls(vin, recalls, checkDigitObj, recallMetaObj) {
-    const formatEl = document.getElementById("resFormatCheck");
-    const recallEl = document.getElementById("resRecallStatus");
-    const detailsBox = document.getElementById("recallDetailsBox");
-    const wmiEntry = lookupPowersportsWmi(vin);
-    const cd = (checkDigitObj && checkDigitObj.status) ? checkDigitObj : evaluateCheckDigitStandard(vin, wmiEntry);
-    const expectedDigit = computeExpectedCheckDigit(vin);
-    const actualDigit = vin.charAt(8) || "?";
-    const yearCode = vin.charAt(9) || "?";
-    const rList = Array.isArray(recalls) ? recalls : [];
-    const rMeta = recallMetaObj || {};
-
-    if (formatEl) {
-      if (cd.status === "valid") {
-        formatEl.innerHTML = '<span class="text-emerald-700 font-bold">Valid 17-Digit Format &bull; 9th Check Digit (' + escapeHtmlSafe(actualDigit) + ') Passed &check;</span>';
-      } else if (cd.status === "euro_or_pin_exempt") {
-        formatEl.innerHTML = '<span class="text-sky-700 font-bold">Euro / Off-Road PIN Format (Inspect Frame Stamp) &check;</span>';
-      } else {
-        formatEl.innerHTML = '<span class="text-amber-700 font-bold">Format Alert &bull; Check Digit Mismatch (Expected ' + escapeHtmlSafe(expectedDigit) + ', Got ' + escapeHtmlSafe(actualDigit) + ')</span>';
-      }
-    }
-
-    const isOffRoad = rMeta.jurisdiction === "CPSC+NHTSA" || (rMeta.offRoadCategory && rMeta.offRoadCategory !== "STREET_MOTORCYCLE");
-    const cpscLink = rMeta.cpscSearchUrl || "https://www.cpsc.gov/Recalls";
-    const nhtsaLink = rMeta.nhtsaSearchUrl || ("https://www.nhtsa.gov/recalls?vin=" + encodeURIComponent(vin));
-
-    if (recallEl) {
-      if (rMeta.loading === true) {
-        recallEl.innerHTML = '<span class="text-sky-700 font-bold">Checking CPSC &amp; NHTSA...</span>';
-      } else if (rList.length > 0) {
-        const hasCpsc = rList.some(function(r) { return r.agency === "CPSC" || r.Source === "CPSC"; });
-        const scopeNote = rMeta.cpscMatchScope === "make_offroad_recent" ? " (Brand/Year Alert)" : " (Model Alert)";
-        recallEl.innerHTML = '<span class="text-amber-700 font-bold">' + rList.length + (hasCpsc ? ' CPSC/NHTSA Recall' : ' NHTSA Recall') + (rList.length === 1 ? '' : 's') + scopeNote + '</span>';
-      } else {
-        recallEl.innerHTML = '<span class="text-emerald-700 font-bold">' + (isOffRoad ? '0 CPSC / NHTSA Model Recalls &check;' : '0 Open NHTSA Recalls Listed &check;') + '</span>';
-      }
-    }
-
-    if (detailsBox) {
-      let cdNoteHtml = "";
-      if (cd.status === "valid") {
-        cdNoteHtml = '<div class="text-xs text-slate-700 bg-slate-50 border border-slate-200 rounded-lg p-3 mb-3">' +
-          '<strong>49 CFR &sect; 565 Verification:</strong> Valid 17-character structure (zero I, O, or Q) &bull; ' +
-          'Position 9 Check Digit: <span class="font-mono font-bold text-emerald-700">' + escapeHtmlSafe(actualDigit) + ' (Exact Math Match)</span> &bull; ' +
-          'Position 10 Year Code: <span class="font-mono font-bold">' + escapeHtmlSafe(yearCode) + '</span>' +
-        '</div>';
-      } else if (cd.status === "euro_or_pin_exempt") {
-        cdNoteHtml = '<div class="text-xs text-sky-950 bg-sky-50 border border-sky-200 rounded-lg p-3 mb-3 leading-relaxed">' +
-          '<strong>European &amp; Off-Road VIN Note:</strong> European dirt bikes (e.g., KTM, Husqvarna, Beta, Sherco, GasGas, TM) and off-road utility vehicles (e.g., Gator / RTV) often use a different 9th-character format than U.S. street vehicles. Always match the physical steering-neck or frame stamp directly to the seller&rsquo;s title or paperwork.' +
-        '</div>';
-      } else {
-        cdNoteHtml = '<div class="text-xs text-amber-950 bg-amber-50 border border-amber-300 rounded-lg p-3 mb-3 leading-relaxed">' +
-          '<strong>VIN Format Alert:</strong> This 17-character number did not pass the standard North American 9th check-digit formula (expected <code>' + escapeHtmlSafe(expectedDigit) + '</code>, got <code>' + escapeHtmlSafe(actualDigit) + '</code>). Double-check for a mistyped character (<code>8</code> vs <code>B</code>, <code>0</code> vs <code>D</code>) and physically inspect the frame stamp for grinding or tampering before paying cash.' +
-        '</div>';
-      }
-
-      if (rMeta.loading === true) {
-        detailsBox.innerHTML = cdNoteHtml;
-        detailsBox.classList.remove("hidden");
-        return;
-      }
-
-      if (rList.length === 0) {
-        detailsBox.innerHTML = cdNoteHtml +
-          '<div class="rounded-xl bg-white border border-slate-200 px-3.5 py-2.5 text-[11px] text-slate-600 flex flex-wrap items-center justify-between gap-2">' +
-            '<span><strong>Federal Recall Check:</strong> No open safety recalls found in ' +
-            (isOffRoad ? 'public U.S. CPSC or NHTSA records' : 'public U.S. NHTSA records') +
-            ' (independent utility; not affiliated with NHTSA or CPSC). Confirm repairs w/ dealer:</span>' +
-            '<span class="inline-flex items-center gap-2.5 font-bold">' +
-              (isOffRoad ? '<a href="' + escapeHtmlSafe(cpscLink) + '" target="_blank" rel="noopener noreferrer" class="text-sky-700 underline hover:text-sky-900">CPSC Off-Road Search &rarr;</a>' : '') +
-              '<a href="' + escapeHtmlSafe(nhtsaLink) + '" target="_blank" rel="noopener noreferrer" class="text-sky-700 underline hover:text-sky-900">NHTSA VIN Lookup &rarr;</a>' +
-            '</span>' +
-          '</div>';
-      } else {
-        const itemsHtml = rList.slice(0, 4).map(function(r) {
-          const isCpsc = (r.agency === "CPSC" || r.Source === "CPSC");
-          const agencyPill = isCpsc
-            ? '<span class="inline-block font-mono text-[10px] font-extrabold uppercase bg-amber-200 text-amber-950 px-1.5 py-0.5 rounded mr-1.5">CPSC Off-Road</span>'
-            : '<span class="inline-block font-mono text-[10px] font-extrabold uppercase bg-sky-200 text-sky-950 px-1.5 py-0.5 rounded mr-1.5">NHTSA Highway</span>';
-          const codeTxt = escapeHtmlSafe(r.NHTSACampaignNumber || r.RecallNumber || "Safety Recall");
-          const compTxt = escapeHtmlSafe(r.Component || r.Title || "Safety Campaign");
-          const sumRaw = String(r.Summary || r.Title || "");
-          const sumTxt = escapeHtmlSafe(sumRaw.length > 260 ? sumRaw.slice(0, 257) + "..." : sumRaw);
-          const remTxt = r.Remedy ? ('<span class="block mt-1 text-[11px] text-slate-700"><strong>Remedy:</strong> ' + escapeHtmlSafe(String(r.Remedy).slice(0, 180)) + '</span>') : "";
-          const safeUrl = /^https?:\/\//i.test(String(r.URL || "")) ? escapeHtmlSafe(r.URL) : "https://www.cpsc.gov/Recalls";
-          const creditTxt = escapeHtmlSafe(r.SourceCredit || (isCpsc ? "Source: U.S. CPSC (SaferProducts.gov)" : "Source: U.S. DOT / NHTSA"));
-          return '<div class="rounded-xl bg-amber-50 border border-amber-200 p-3 text-xs text-amber-950 leading-relaxed">' +
-            agencyPill + '<strong>' + codeTxt + ' (' + compTxt + '):</strong> ' + sumTxt + remTxt +
-            '<div class="mt-1.5 pt-1 border-t border-amber-200/70 flex flex-wrap items-center justify-between gap-2 text-[10px] text-slate-600">' +
-              '<span>' + creditTxt + ' &bull; Confirm unit repair status w/ dealer</span>' +
-              '<a href="' + safeUrl + '" target="_blank" rel="noopener noreferrer" class="text-sky-700 font-bold underline hover:text-sky-900">Official Recall Notice &rarr;</a>' +
-            '</div>' +
-          '</div>';
-        }).join("");
-        detailsBox.innerHTML = cdNoteHtml + '<div class="space-y-2">' + itemsHtml + '</div>';
-      }
-      detailsBox.classList.remove("hidden");
-    }
-  }
-
-  function updateResultCtas() {
-    const vaBtn = document.getElementById("vinAuditDirectBtn");
-    const previewLink = document.getElementById("previewBosLink");
-    if (vaBtn) {
-      vaBtn.href = buildVinAuditAffiliateUrl(currentIdentifier);
-    }
-    if (previewLink) {
-      previewLink.href = "/?open_bos=1&vin=" + encodeURIComponent(currentIdentifier);
-    }
-  }
-
-  function renderVehicleHeader(vObj, vin) {
-    const titleEl = document.getElementById("resVehicleTitle");
-    const vinEl = document.getElementById("resVinDisplay");
-    const engineEl = document.getElementById("resEngineSpec");
-    const originEl = document.getElementById("resOriginCountry");
-    if (titleEl) titleEl.textContent = (vObj.year + " " + vObj.make + " " + vObj.model).replace(/\s+/g, " ").trim();
-    if (vinEl) vinEl.textContent = vin;
-    if (engineEl) engineEl.textContent = vObj.engine || "Factory Spec Verified";
-    if (originEl) originEl.textContent = vObj.origin || "Verified";
-  }
-
-  async function runPreCheck(rawVin) {
-    const clean = String(rawVin || "").trim().toUpperCase().replace(/[^A-HJ-NPR-Z0-9]/g, "");
-    const resultBox = document.getElementById("resultBox");
-    const submitBtn = document.getElementById("submitVinBtn");
-    const submitLabel = document.getElementById("submitVinLabel");
-    setError("");
-    if (resultBox) resultBox.classList.add("hidden");
-
-    if (clean.length !== 17) {
-      setError("You entered " + clean.length + " characters. Please enter a valid 17-character powersports VIN (letters I, O, and Q are never used in VINs).");
-      return;
-    }
-
-    currentIdentifier = clean;
-
-    // Fast canonical path for the 4 built-in Demo VINs (matches index.html parity)
-    if (DEMO_VIN_FALLBACKS[clean]) {
-      const fb = DEMO_VIN_FALLBACKS[clean];
-      const demoWmi = lookupPowersportsWmi(clean);
-      const demoCat = classifyOffRoadCategoryClient(fb.make, fb.model, fb.type, demoWmi);
-      const demoCd = evaluateCheckDigitStandard(clean, demoWmi);
-      lastDecodedVehicle = { year: fb.year, make: fb.make, model: fb.model, type: fb.type, engine: fb.engine || "Factory Spec Verified", origin: fb.origin, vin: clean };
-      renderVehicleHeader(lastDecodedVehicle, clean);
-      renderCheckDigitAndRecalls(clean, [], demoCd, { loading: true, offRoadCategory: demoCat });
-      updateResultCtas();
-      saveDraftForHomepageBos();
-      if (resultBox) {
-        resultBox.classList.remove("hidden");
-        resultBox.scrollIntoView({ behavior: "smooth", block: "nearest" });
-      }
-      // Non-blocking live CPSC + NHTSA recall hydration for demo vehicle
-      fetchNhtsaVinAndRecalls(clean).then(function(liveData) {
-        if (currentIdentifier !== clean) return;
-        renderCheckDigitAndRecalls(
-          clean,
-          (liveData && liveData.recalls) || [],
-          (liveData && liveData.checkDigit) || demoCd,
-          (liveData && liveData.recallMeta) || { offRoadCategory: demoCat }
-        );
-      }).catch(function() {
-        if (currentIdentifier !== clean) return;
-        renderCheckDigitAndRecalls(clean, [], demoCd, { offRoadCategory: demoCat });
-      });
-      return;
-    }
-
-    if (submitBtn) submitBtn.disabled = true;
-    if (submitLabel) submitLabel.textContent = "Scanning NHTSA, CPSC & 77-Brand WMI...";
-
-    try {
-      const data = await fetchNhtsaVinAndRecalls(clean);
-      const v = (data && data.vehicle) || {};
-      const wmi = lookupPowersportsWmi(clean);
-
-      const year = (v.ModelYear && v.ModelYear !== "Verified") ? v.ModelYear : (decodeVinModelYear(clean) || "Verified");
-      const make = v.Make || (wmi && wmi.make) || "Powersports Vehicle";
-      const model = v.Model || (wmi ? (wmi.cat + " Model") : "17-Digit Frame VIN");
-      const vType = v.VehicleType || (wmi && wmi.cat) || "Powersports";
-      const engine = v.DisplacementCC ? (v.DisplacementCC + "cc" + (v.EngineCylinders ? " " + v.EngineCylinders + "-Cyl" : "")) : "Factory Spec Verified";
-      const origin = v.PlantCountry || (wmi && wmi.country) || decodeWmiCountry(clean) || "Verified";
-
-      lastDecodedVehicle = { year: year, make: make, model: model, type: vType, engine: engine, origin: origin, vin: clean };
-      renderVehicleHeader(lastDecodedVehicle, clean);
-      renderCheckDigitAndRecalls(clean, data.recalls || [], data.checkDigit, data.recallMeta);
-      updateResultCtas();
-      saveDraftForHomepageBos();
-
-      if (resultBox) {
-        resultBox.classList.remove("hidden");
-        resultBox.scrollIntoView({ behavior: "smooth", block: "nearest" });
-      }
-    } catch (err) {
-      setError("Temporary lookup issue while reaching federal recall APIs. Please try again in a moment.");
-    } finally {
-      if (submitBtn) submitBtn.disabled = false;
-      if (submitLabel) submitLabel.textContent = "Run Free 17-Digit VIN Check";
-    }
-  }
-
-  async function handleDirectBosCheckout(e) {
-    if (e) e.preventDefault();
-    const inlineErr = document.getElementById("inlineStripeErrorMsg");
-    if (inlineErr) inlineErr.classList.add("hidden");
-    if (!requireClickwrap()) return false;
-    if (!currentIdentifier || currentIdentifier.length !== 17) {
-      if (inlineErr) {
-        inlineErr.textContent = "Please run a valid 17-digit powersports VIN above before unlocking your Bill of Sale.";
-        inlineErr.classList.remove("hidden");
-      }
-      return false;
-    }
-
-    saveDraftForHomepageBos();
-    const btn = document.getElementById("stripeBosDirectBtn");
-    const origText = btn ? btn.textContent : "";
-    if (btn) {
-      btn.disabled = true;
-      btn.textContent = "Connecting to Stripe ($6.99)...";
-    }
-
-    try {
-      const res = await fetch(STRIPE_CHECKOUT_API_ENDPOINT, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          vin: currentIdentifier,
-          clickwrapAccepted: true,
-          clickwrapVersion: CLICKWRAP_VERSION_HASH,
-          gpcSignal: GPC_ACTIVE,
-          identifier: currentIdentifier,
-          asset_type: "VIN",
-          product: "cmt_bos_50",
-          form_code: "CMT-BOS-50",
-          package_tier: "standalone_bill_of_sale",
-          include_bill_of_sale: true,
-          amount_cents: BOS_STANDALONE_CENTS
-        })
-      });
-      const session = await res.json().catch(function() { return {}; });
-      if (res.ok && session && session.url) {
-        window.location.href = session.url;
-        return false;
-      }
-      throw new Error((session && session.error) ? session.error : "Checkout is temporarily unavailable. Please try again shortly or email support@checkmytoy.com.");
-    } catch (err) {
-      if (btn) {
-        btn.disabled = false;
-        btn.textContent = origText;
-      }
-      if (inlineErr) {
-        inlineErr.textContent = err.message || "Checkout is temporarily unavailable.";
-        inlineErr.classList.remove("hidden");
-      }
-      return false;
-    }
-  }
-
-  function initWidget() {
-    const yrEl = document.getElementById("currentYear");
-    if (yrEl) yrEl.textContent = String(new Date().getFullYear());
-
-    const inputEl = document.getElementById("vinInput");
-    const clearBtn = document.getElementById("clearVinBtn");
-    const formEl = document.getElementById("preCheckForm");
-    const vaBtn = document.getElementById("vinAuditDirectBtn");
-    const bosBtn = document.getElementById("stripeBosDirectBtn");
-    const previewLink = document.getElementById("previewBosLink");
-    const cb = document.getElementById("legalConsentCheck");
-
-    if (inputEl) {
-      inputEl.addEventListener("input", function() { updateCharCount(inputEl.value); });
-    }
-    if (clearBtn) {
-      clearBtn.addEventListener("click", function() {
-        if (inputEl) {
-          inputEl.value = "";
-          inputEl.focus();
-        }
-        updateCharCount("");
-        setError("");
-      });
-    }
-    document.querySelectorAll("[data-sample-vin]").forEach(function(btn) {
-      btn.addEventListener("click", function() {
-        const sv = btn.getAttribute("data-sample-vin") || "";
-        if (inputEl) inputEl.value = sv;
-        updateCharCount(sv);
-        runPreCheck(sv);
-      });
-    });
-    if (formEl) {
-      formEl.addEventListener("submit", function(e) {
-        e.preventDefault();
-        runPreCheck(inputEl ? inputEl.value : "");
-      });
-    }
-    if (cb) {
-      cb.addEventListener("change", function() {
-        const err = document.getElementById("consentErrorMsg");
-        if (cb.checked && err) err.classList.add("hidden");
-      });
-    }
-    if (vaBtn) {
-      vaBtn.addEventListener("click", function(e) {
-        if (!requireClickwrap()) {
-          e.preventDefault();
-          return false;
-        }
-        vaBtn.href = buildVinAuditAffiliateUrl(currentIdentifier);
-        return true;
-      });
-    }
-    if (bosBtn) {
-      bosBtn.addEventListener("click", handleDirectBosCheckout);
-    }
-    if (previewLink) {
-      previewLink.addEventListener("click", function() {
-        saveDraftForHomepageBos();
-      });
-    }
+ errorText.textContent = "You entered " + inputVal.length + " characters. Please enter a standard 17-digit powersports VIN (ATVs, UTVs, Dirt Bikes & Motorcycles).";
+ errorBox.classList.remove('hidden');
+ });
 
     const qp = new URLSearchParams(window.location.search);
     const qVin = (qp.get("vin") || "").trim().toUpperCase().replace(/[^A-HJ-NPR-Z0-9]/g, "");
-    if (qVin.length === 17 && inputEl) {
-      inputEl.value = qVin;
-      updateCharCount(qVin);
-      runPreCheck(qVin);
+    if (qVin.length === 17) {
+      loadSample(qVin);
     }
   }
 
   if (document.readyState === "loading") {
-    document.addEventListener("DOMContentLoaded", initWidget);
+    document.addEventListener("DOMContentLoaded", bootSeoWidget);
   } else {
-    initWidget();
+    bootSeoWidget();
   }
 })();
