@@ -2209,6 +2209,16 @@ body.bos-paid-unlocked .bos-preview-watermark {
 
  <div class="flex flex-col sm:flex-row gap-6 sm:gap-10 text-xs">
  <div>
+ <span class="font-bold text-white uppercase tracking-wider block mb-2.5">Powersports Guides</span>
+ <ul class="space-y-2">
+ <li><a href="/motorcycle-vin-lookup" class="text-slate-300 hover:text-sky-400 underline">Motorcycle &amp; Scooter VIN Lookup</a></li>
+ <li><a href="/atv-vin-lookup" class="text-slate-300 hover:text-sky-400 underline">ATV &amp; 4-Wheeler VIN Lookup</a></li>
+ <li><a href="/dirt-bike-stolen-check" class="text-slate-300 hover:text-sky-400 underline">Is This Dirt Bike Stolen?</a></li>
+ <li><a href="/is-this-vin-legit" class="text-slate-300 hover:text-sky-400 underline">Is This VIN Legit? Validator</a></li>
+ <li><a href="/buying-without-title" class="text-slate-300 hover:text-sky-400 underline">Buying Without a Title Guide</a></li>
+ </ul>
+ </div>
+ <div>
  <span class="font-bold text-white uppercase tracking-wider block mb-2.5">Legal &amp; Compliance</span>
  <ul class="space-y-2">
  <li><a href="/terms#nmvtis-section" onclick="openTermsModal('nmvtis-section'); return false;" class="text-slate-300 hover:text-sky-400 underline">NMVTIS Consumer Access Disclaimer</a></li>
@@ -4435,7 +4445,20 @@ body.bos-paid-unlocked .bos-preview-watermark {
  }
  const isSuccess = params.get('bos_checkout') === 'success' || params.get('checkout_success') === '1' || params.get('bos_paid') === '1';
  const sessionId = (params.get('session_id') || '').trim();
- if (!isSuccess || !sessionId) return;
+ if (!isSuccess || !sessionId) {
+ if (params.get('open_bos') === '1') {
+ const qVin = (params.get('vin') || '').trim().toUpperCase().replace(/[^A-HJ-NPR-Z0-9]/g, '');
+ if (qVin.length === 17) {
+ await hydrateVinForPaidBosIfNeeded(qVin);
+ restoreBosDraftFromStorage(qVin);
+ } else {
+ restoreBosDraftFromStorage('');
+ }
+ openBillOfSaleModal(Boolean(paidBosVin && (!qVin || paidBosVin === qVin)));
+ try { window.history.replaceState({}, document.title, window.location.pathname); } catch (e) {}
+ }
+ return;
+ }
 
  let retVin = (params.get('vin') || params.get('id') || '').trim().toUpperCase();
  let verifiedPaid = false;
