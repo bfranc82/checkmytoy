@@ -1,7 +1,8 @@
 // ============================================================================
 // CHECKMYTOY LLC — CLOUDFLARE PAGES EDGE FUNCTION (/api/stripe-webhook)
-// Edge V8 Web Crypto HMAC-SHA256 Stripe Webhook + Visa CE 3.0 Audit + Resend Receipt
-// Version: v38 rev8 (December 9, 2026) — Subscribed Event: checkout.session.completed
+// Edge V8 Web Crypto HMAC-SHA256 Stripe Webhook + Visa CE 3.0 Audit + Resend Notice
+// Version: v38 rev18 (December 17, 2026) — Stripe Managed Payments (Sold through Link, LLC)
+// Subscribed Event: checkout.session.completed
 // ============================================================================
 
 const SIGNATURE_TOLERANCE_SECONDS = 300; // 5-minute replay protection window
@@ -139,34 +140,39 @@ async function sendResendReceiptEmail(env, details) {
   const replyToEmail = (env && env.SUPPORT_TO_EMAIL) || "support@checkmytoy.com";
 
   const receiptHtml = `
-    <div style="font-family:Inter,Arial,sans-serif;color:#0F172A;max-width:620px;margin:0 auto;">
-      <div style="background:#0F172A;color:#FFFFFF;padding:18px 22px;border-radius:12px 12px 0 0;">
-        <div style="font-size:11px;font-weight:700;letter-spacing:0.08em;text-transform:uppercase;color:#38BDF8;">CheckMyToy LLC &bull; Digital Receipt</div>
-        <h2 style="margin:6px 0 0 0;font-size:19px;">Form CMT-BOS-50 Payment Confirmed ($${escapeHtml(details.amountFormatted)})</h2>
-      </div>
-      <div style="border:1px solid #CBD5E1;border-top:none;border-radius:0 0 12px 12px;padding:20px 22px;background:#FFFFFF;">
-        <p style="font-size:14px;line-height:1.55;margin-top:0;">Thank you for using <strong>CheckMyToy.com</strong>. Your one-time payment of <strong>$${escapeHtml(details.amountFormatted)}</strong> has been confirmed and your customized 1-page <strong>Form CMT-BOS-50 (50-State Powersports Bill of Sale PDF)</strong> was unlocked immediately on-screen for printing or saving to your device. <strong>No physical goods are shipped.</strong></p>
-
-        <table style="width:100%;border-collapse:collapse;font-size:13px;margin:16px 0;">
-          <tr><td style="padding:7px 10px;border:1px solid #CBD5E1;background:#F8FAFC;font-weight:700;width:38%;">Deliverable</td><td style="padding:7px 10px;border:1px solid #CBD5E1;">Form CMT-BOS-50 — 50-State Powersports Bill of Sale PDF (Proprietary Software Template)</td></tr>
-          <tr><td style="padding:7px 10px;border:1px solid #CBD5E1;background:#F8FAFC;font-weight:700;">17-Digit VIN</td><td style="padding:7px 10px;border:1px solid #CBD5E1;font-family:monospace;font-weight:700;">${escapeHtml(details.vin)}</td></tr>
-          <tr><td style="padding:7px 10px;border:1px solid #CBD5E1;background:#F8FAFC;font-weight:700;">Amount Paid</td><td style="padding:7px 10px;border:1px solid #CBD5E1;"><strong>$${escapeHtml(details.amountFormatted)}</strong> (One-Time &bull; Zero Subscriptions)</td></tr>
-          <tr><td style="padding:7px 10px;border:1px solid #CBD5E1;background:#F8FAFC;font-weight:700;">Card Statement Descriptor</td><td style="padding:7px 10px;border:1px solid #CBD5E1;"><strong>LINK.COM* CHECKMYTOY</strong> (Sold through Link / Stripe Managed Payments)</td></tr>
-          <tr><td style="padding:7px 10px;border:1px solid #CBD5E1;background:#F8FAFC;font-weight:700;">Checkout Reference</td><td style="padding:7px 10px;border:1px solid #CBD5E1;font-family:monospace;font-size:12px;">${escapeHtml(details.sessionId)}</td></tr>
-          <tr><td style="padding:7px 10px;border:1px solid #CBD5E1;background:#F8FAFC;font-weight:700;">Confirmed (UTC)</td><td style="padding:7px 10px;border:1px solid #CBD5E1;">${escapeHtml(details.paidAtUtc)}</td></tr>
-          <tr><td style="padding:7px 10px;border:1px solid #CBD5E1;background:#F8FAFC;font-weight:700;">Legal Terms Accepted</td><td style="padding:7px 10px;border:1px solid #CBD5E1;">18+ Clickwrap v${escapeHtml(details.clickwrapVersion)} (<a href="https://www.checkmytoy.com/terms.html" style="color:#0284C7;">Terms</a> &bull; <a href="https://www.checkmytoy.com/refunds.html" style="color:#0284C7;">Refunds</a>)</td></tr>
-        </table>
-
-        <div style="background:#F0F9FF;border:1px solid #BAE6FD;border-radius:8px;padding:12px 14px;font-size:12.5px;line-height:1.5;color:#0C4A6E;">
-          <strong>Need to Reprint or Request Support?</strong> Reply directly to this email, message us via the floating <strong>Support Chat</strong> at <a href="https://www.checkmytoy.com/#support" style="color:#0284C7;">www.checkmytoy.com</a>, or email <a href="mailto:support@checkmytoy.com" style="color:#0284C7;">support@checkmytoy.com</a> with your VIN and checkout reference above. We respond within 1 business day (Mon&ndash;Fri, 9:00 AM &ndash; 6:00 PM ET) and issue 100% refunds within 14 calendar days for verified technical delivery issues or accidental duplicate charges.
-        </div>
-
-        <p style="font-size:11px;color:#64748B;margin-top:16px;line-height:1.45;">
-          <em>Notice: Form CMT-BOS-50 is a proprietary CheckMyToy software template &mdash; not a government/DMV form and not legal advice. CheckMyToy LLC is not a law firm, not a Consumer Reporting Agency (Non-FCRA), and not a party to your private-party transaction.</em><br/><br/>
-          CheckMyToy LLC (NJ Entity #0451550823) &bull; Registered Office: 971 US Highway 202N, Ste N, Branchburg, NJ 08876 &bull; Support Voicemail: (856) 367-8177 &bull; https://www.checkmytoy.com
-        </p>
-      </div>
+  <div style="font-family:Inter,Arial,sans-serif;color:#0F172A;max-width:620px;margin:0 auto;">
+    <div style="background:#0F172A;color:#FFFFFF;padding:18px 22px;border-radius:12px 12px 0 0;">
+      <div style="font-size:11px;font-weight:700;letter-spacing:0.08em;text-transform:uppercase;color:#38BDF8;">CheckMyToy LLC &bull; Fulfillment &amp; Reprint Confirmation</div>
+      <h2 style="margin:6px 0 0 0;font-size:19px;">Form CMT-BOS-50 Unlocked ($${escapeHtml(details.amountFormatted)})</h2>
     </div>
+    <div style="border:1px solid #CBD5E1;border-top:none;border-radius:0 0 12px 12px;padding:20px 22px;background:#FFFFFF;">
+      <p style="font-size:14px;line-height:1.55;margin-top:0;">Thank you for using <strong>CheckMyToy.com</strong>. Your one-time order of <strong>$${escapeHtml(details.amountFormatted)}</strong> has been confirmed and your customized 1-page <strong>Form CMT-BOS-50 (50-State Powersports Bill of Sale PDF)</strong> was unlocked immediately on-screen for printing or saving to your device. <strong>No physical goods are shipped.</strong></p>
+
+      <div style="background:#FFFBEB;border:1px solid #FDE68A;border-radius:8px;padding:10px 13px;font-size:12px;line-height:1.5;color:#78350F;margin:12px 0;">
+        <strong>Single-Charge Note:</strong> Your official tax-compliant payment receipt is emailed separately by <strong>Link (Stripe Managed Payments)</strong>. This email is a complimentary fulfillment and reprint reference from <strong>CheckMyToy LLC</strong> &mdash; <strong>not a second charge</strong>.
+      </div>
+
+      <table style="width:100%;border-collapse:collapse;font-size:13px;margin:16px 0;">
+        <tr><td style="padding:7px 10px;border:1px solid #CBD5E1;background:#F8FAFC;font-weight:700;width:38%;">Deliverable</td><td style="padding:7px 10px;border:1px solid #CBD5E1;">Form CMT-BOS-50 — 50-State Powersports Bill of Sale PDF (Proprietary Software Template)</td></tr>
+        <tr><td style="padding:7px 10px;border:1px solid #CBD5E1;background:#F8FAFC;font-weight:700;">17-Digit VIN</td><td style="padding:7px 10px;border:1px solid #CBD5E1;font-family:monospace;font-weight:700;">${escapeHtml(details.vin)}</td></tr>
+        <tr><td style="padding:7px 10px;border:1px solid #CBD5E1;background:#F8FAFC;font-weight:700;">Total Charged</td><td style="padding:7px 10px;border:1px solid #CBD5E1;"><strong>$${escapeHtml(details.amountFormatted)}</strong> (One-Time incl. applicable tax &bull; Zero Subscriptions)</td></tr>
+        <tr><td style="padding:7px 10px;border:1px solid #CBD5E1;background:#F8FAFC;font-weight:700;">Merchant / Seller of Record</td><td style="padding:7px 10px;border:1px solid #CBD5E1;"><strong>Sold through Link, LLC</strong> (Merchant of Record) &bull; <strong>CheckMyToy LLC</strong> (Seller of Record)</td></tr>
+        <tr><td style="padding:7px 10px;border:1px solid #CBD5E1;background:#F8FAFC;font-weight:700;">Card Statement Descriptor</td><td style="padding:7px 10px;border:1px solid #CBD5E1;"><strong>LINK.COM* CHECKMYTOY</strong></td></tr>
+        <tr><td style="padding:7px 10px;border:1px solid #CBD5E1;background:#F8FAFC;font-weight:700;">Checkout Reference</td><td style="padding:7px 10px;border:1px solid #CBD5E1;font-family:monospace;font-size:12px;">${escapeHtml(details.sessionId)}</td></tr>
+        <tr><td style="padding:7px 10px;border:1px solid #CBD5E1;background:#F8FAFC;font-weight:700;">Confirmed (UTC)</td><td style="padding:7px 10px;border:1px solid #CBD5E1;">${escapeHtml(details.paidAtUtc)}</td></tr>
+        <tr><td style="padding:7px 10px;border:1px solid #CBD5E1;background:#F8FAFC;font-weight:700;">Legal Terms Accepted</td><td style="padding:7px 10px;border:1px solid #CBD5E1;">18+ Clickwrap v${escapeHtml(details.clickwrapVersion)} (<a href="https://www.checkmytoy.com/terms" style="color:#0284C7;">Terms</a> &bull; <a href="https://www.checkmytoy.com/privacy" style="color:#0284C7;">Privacy</a> &bull; <a href="https://www.checkmytoy.com/refunds" style="color:#0284C7;">Refunds</a>)</td></tr>
+      </table>
+
+      <div style="background:#F0F9FF;border:1px solid #BAE6FD;border-radius:8px;padding:12px 14px;font-size:12.5px;line-height:1.5;color:#0C4A6E;">
+        <strong>Need to Reprint or Request Support?</strong> Reply directly to this email, message us via <strong>Support Chat</strong> at <a href="https://www.checkmytoy.com/#support" style="color:#0284C7;">www.checkmytoy.com</a>, email <a href="mailto:support@checkmytoy.com" style="color:#0284C7;">support@checkmytoy.com</a>, or leave a voicemail at <strong>(856) 367-8177</strong> with your VIN and checkout reference above. We respond within 1 business day (Mon&ndash;Fri, 9:00 AM &ndash; 6:00 PM ET). You may also submit billing or refund requests through your Link receipt email.
+      </div>
+
+      <p style="font-size:11px;color:#64748B;margin-top:16px;line-height:1.45;">
+        <em>Notice: Form CMT-BOS-50 is a proprietary CheckMyToy software template &mdash; not a government/DMV form and not legal advice. CheckMyToy LLC is not a law firm, not a Consumer Reporting Agency (Non-FCRA), and not a party to your private-party transaction.</em><br/><br/>
+        CheckMyToy LLC (NJ Entity #0451550823) &bull; Registered Office: 971 US Highway 202N, Ste N, Branchburg, NJ 08876 &bull; Phone (Voicemail): (856) 367-8177 &bull; https://www.checkmytoy.com
+      </p>
+    </div>
+  </div>
   `;
 
   try {
@@ -180,7 +186,7 @@ async function sendResendReceiptEmail(env, details) {
         from: fromEmail,
         to: [details.customerEmail],
         reply_to: replyToEmail,
-        subject: `CheckMyToy Receipt: Form CMT-BOS-50 ($${details.amountFormatted}) — VIN ${details.vin}`,
+        subject: `CheckMyToy Fulfillment Reference: Form CMT-BOS-50 ($${details.amountFormatted}) — VIN ${details.vin}`,
         html: receiptHtml,
       }),
     });
@@ -245,7 +251,7 @@ export async function onRequestPost(context) {
   ).trim();
   const paidAtUtc = new Date().toISOString();
 
-  // Send transactional digital receipt via Plus Five Five, Inc. d/b/a Resend
+  // Send complimentary fulfillment & reprint confirmation via Plus Five Five, Inc. d/b/a Resend
   const receiptResult = await sendResendReceiptEmail(env, {
     customerEmail,
     vin,
